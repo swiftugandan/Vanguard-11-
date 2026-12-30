@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { and, eq } from 'drizzle-orm';
@@ -834,6 +835,53 @@ async function startServer() {
   });
 
   // =========================================================================
+  // SEO CRAWLER ENDPOINTS (/robots.txt & /sitemap.xml)
+  // =========================================================================
+  const resolveAppOrigin = (req: express.Request): string => {
+    const configured = process.env['APP_URL']?.trim().replace(/\/+$/, '');
+    if (configured && /^https?:\/\//i.test(configured)) {
+      return configured;
+    }
+    const host = req.get('host');
+    if (host) {
+      return `${req.protocol}://${host}`;
+    }
+    return 'http://localhost:3000';
+  };
+
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveAppOrigin(req);
+    res
+      .type('text/plain; charset=utf-8')
+      .send(
+        [
+          'User-agent: *',
+          'Allow: /',
+          'Disallow: /api/',
+          '',
+          `Sitemap: ${origin}/sitemap.xml`,
+          '',
+        ].join('\n'),
+      );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveAppOrigin(req);
+    const lastmod = new Date().toISOString().slice(0, 10);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${origin}/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`;
+    res.type('application/xml; charset=utf-8').send(xml);
+  });
+
+  // =========================================================================
   // VITE MIDDLEWARE (DEV) OR STATIC BUNDLE (PROD)
   // =========================================================================
   if (process.env.NODE_ENV !== 'production') {
@@ -844,9 +892,38 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    const rawIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf-8')
+      : null;
+
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req, res) => {
+      if (!rawIndexHtml) {
+        res.sendFile(indexHtmlPath);
+        return;
+      }
+      const origin = resolveAppOrigin(req);
+      const canonicalUrl = `${origin}${req.path === '/' ? '/' : req.path}`;
+      const ogImageUrl = `${origin}/src/assets/images/vanguard_og_card_1798645879623.jpg`;
+      const hydratedHtml = rawIndexHtml
+        .replace(/<!-- CANONICAL_LINK -->/, `<link rel="canonical" href="${canonicalUrl}" />`)
+        .replace(/<meta property="og:url" content="\/"\s*\/>/, `<meta property="og:url" content="${canonicalUrl}" />`)
+        .replace(
+          /<meta property="og:image" content="\/src\/assets\/images\/vanguard_og_card_1798645879623\.jpg"\s*\/>/,
+          `<meta property="og:image" content="${ogImageUrl}" />`,
+        )
+        .replace(
+          /<meta name="twitter:image" content="\/src\/assets\/images\/vanguard_og_card_1798645879623\.jpg"\s*\/>/,
+          `<meta name="twitter:image" content="${ogImageUrl}" />`,
+        )
+        .replace(/"url": "\/"/, `"url": "${origin}/"`)
+        .replace(
+          /"image": "\/src\/assets\/images\/vanguard_og_card_1798645879623\.jpg"/,
+          `"image": "${ogImageUrl}"`,
+        );
+
+      res.type('text/html; charset=utf-8').send(hydratedHtml);
     });
   }
 

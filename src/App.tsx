@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { ArrowLeft, RefreshCw, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
 import {
   clearCachedSession,
@@ -18,6 +18,7 @@ import {
   type ArcadeState,
 } from './lib/arcadeStore.ts';
 import { playDoodleSound, unlockAudioContext } from './lib/doodleSoundFx.ts';
+import { applyRouteSeo, DEFAULT_SEO_META, type RouteSeoMeta } from './lib/seo.ts';
 import {
   destroyActiveTour,
   hasCompletedGettingStartedTour,
@@ -37,7 +38,8 @@ import { TutorLessonView } from './components/TutorLessonView.tsx';
 import { WarwickshirePaperSimulator } from './components/WarwickshirePaperSimulator.tsx';
 import { WordVaultView } from './components/WordVaultView.tsx';
 import { GoofyFishIcon } from './components/DoodleBuddy.tsx';
-import { HeroGoofyfishScene, type ArcadeGameId } from './components/SubjectDoodles.tsx';
+import { LandingPage } from './components/LandingPage.tsx';
+import type { ArcadeGameId } from './components/SubjectDoodles.tsx';
 import { ParentPinModal } from './components/ParentPinModal.tsx';
 import { ParentCopilotDashboard } from './components/ParentCopilotDashboard.tsx';
 import type { CodexNodeMeta } from './data/codexCatalog.ts';
@@ -344,6 +346,78 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let meta: RouteSeoMeta = DEFAULT_SEO_META;
+    if (user) {
+      switch (view) {
+        case 'HUB':
+          meta = {
+            title: 'Home – Vanguard 11+ Warwickshire Exam Prep',
+            description:
+              'Track daily Warwickshire 11+ goals, start adaptive practice sets, and build readiness across English, Verbal Reasoning, Maths, and Shapes.',
+          };
+          break;
+        case 'ARENA':
+          meta = {
+            title: 'Practice Arena – Vanguard 11+ GL Answer Sheet',
+            description:
+              'Solve timed Warwickshire GL Assessment 11+ questions with realistic horizontal-strike OMR ergonomics and guided Socratic hints.',
+          };
+          break;
+        case 'PAPER':
+          meta = {
+            title: '4-Section Timed Mock Paper – Vanguard 11+',
+            description:
+              'Sit a realistic 4-section Warwickshire GL Assessment mini-paper covering English, Verbal Reasoning, Maths, and Non-Verbal Reasoning.',
+          };
+          break;
+        case 'CODEX':
+          meta = {
+            title: '48-Skill Guide – Vanguard 11+ Warwickshire Prep',
+            description:
+              'Explore all 48 Warwickshire GL 11+ skills with step-by-step tutor lessons, worked examples, and targeted topic drills.',
+          };
+          break;
+        case 'LESSON':
+          meta = {
+            title: `${activeLesson?.skill.name ?? 'Tutor Lesson'} – Vanguard 11+`,
+            description:
+              'Step-by-step Warwickshire 11+ tutor guide with clear exam tricks, worked examples, and practice questions.',
+          };
+          break;
+        case 'FORGE':
+          meta = {
+            title: 'Fix-It List – Spaced Repetition | Vanguard 11+',
+            description:
+              'Turn tricky 11+ mistakes into lasting mastery with spaced-repetition sibling retries tailored to Warwickshire GL Assessment.',
+          };
+          break;
+        case 'VAULT':
+          meta = {
+            title: '11+ Word Vault – Vocabulary Flash Drills | Vanguard 11+',
+            description:
+              'Master high-frequency GL Assessment 11+ vocabulary words, synonyms, and antonyms with 1-minute spaced recall flash drills.',
+          };
+          break;
+        case 'ARCADE':
+          meta = {
+            title: 'Goofy Arcade – 11+ Study-Break Games | Vanguard 11+',
+            description:
+              'Spend earned daily practice tokens on 6 sketchbook mini-games featuring quick 11+ mental maths, vocabulary, and puzzle boosts.',
+          };
+          break;
+        case 'PARENT':
+          meta = {
+            title: `Parent View (${PARENT_TAB_TITLES[parentTab]}) – Vanguard 11+`,
+            description:
+              'Monitor Warwickshire 11+ mastery heatmaps, print authentic A4 GL mock booklets and OMR sheets, scan answers, and track 2027 dates.',
+          };
+          break;
+      }
+    }
+    applyRouteSeo(meta);
+  }, [user, view, parentTab, activeLesson]);
+
   const handleStartGettingStartedTour = () => {
     if (!user || !hubData) return;
     if (view !== 'HUB') {
@@ -557,76 +631,9 @@ export default function App() {
     );
   }
 
-  // Playful Goofyfish-Inspired Sign-In Welcome Screen
+  // Redesigned Sketchbook + Parent Editorial Landing Page
   if (!user) {
-    return (
-      <div className="min-h-screen student-sketchbook-bg text-slate-900 flex flex-col">
-        <header className="border-b-2 border-[#1E293B] bg-[#FFFDF7] px-6 py-4">
-          <div className="mx-auto max-w-[1120px] flex items-center justify-between gap-8">
-            <span className="inline-flex items-center gap-2 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              <GoofyFishIcon size={24} />
-              <span>Vanguard 11+</span>
-            </span>
-            <span className="hidden sm:inline text-xs font-medium text-slate-600 whitespace-nowrap">
-              Warwickshire 11+ Practice
-            </span>
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              className="sketch-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Sign In
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1 mx-auto max-w-[1120px] w-full px-6 py-12 flex items-center">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch w-full">
-            <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
-              <div className="text-xs font-semibold text-slate-600 flex items-center gap-2">
-                <span>Warwickshire 11+</span>
-                <span aria-hidden="true">·</span>
-                <span>Year 5 Practice</span>
-                <span aria-hidden="true">·</span>
-                <span>2027 Sitting</span>
-              </div>
-
-              <h1 className="font-display text-4xl lg:text-5xl font-bold tracking-tight text-slate-900 leading-[1.12]">
-                Fun, focused 11+ practice with silly doodle rewards.
-              </h1>
-
-              <p className="text-base text-slate-700 leading-relaxed max-w-md">
-                Short daily sessions across English, Maths, Verbal Puzzles, and Shapes—with a live Warwickshire answer sheet, goofy mini-game tokens, and a clean private Parent View.
-              </p>
-
-              {authError && (
-                <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 text-xs text-red-700">
-                  {authError}
-                </div>
-              )}
-
-              <div className="space-y-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  className="sketch-btn-primary inline-flex items-center gap-2.5 rounded-xl px-6 py-3.5 text-sm font-semibold cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Sign in with Google</span>
-                </button>
-                <p className="text-xs text-slate-600">
-                  Saves your progress automatically across iPad and laptop.
-                </p>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6 sketch-card rounded-2xl overflow-hidden min-h-[320px]">
-              <HeroGoofyfishScene />
-            </div>
-          </div>
-        </main>
-      </div>
-    );
+    return <LandingPage onSignIn={handleGoogleSignIn} authError={authError} />;
   }
 
   const readyFixCount = hubData?.glitchShards.filter((s) => s.isUnlocked).length ?? 0;

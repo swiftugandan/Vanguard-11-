@@ -1,6 +1,6 @@
 {
   "name": "Vanguard 11+",
-  "description": "Adaptive Warwickshire GL Assessment 11+ preparation platform with dual-theme Expedition Hub, paper-calibrated Focus Arena, horizontal-strike OMR ergonomics, Glitch Forge spaced repetition, and Parent Co-Pilot diagnostics.",
+  "description": "Prepare for Warwickshire & West Midlands GL 11+ exams with adaptive daily practice, timed mock papers, printable OMR sheets, and parent progress tools.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
