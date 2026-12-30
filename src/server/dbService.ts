@@ -50,7 +50,15 @@ import type {
 } from '../types/vanguard.ts';
 
 let questionBankSeeded = false;
+let questionBankSeedInFlight: Promise<void> | null = null;
 let cachedCombinedBank: QuestionDTO[] | null = null;
+const bootstrapInFlight = new Map<
+  string,
+  Promise<{
+    user: typeof users.$inferSelect;
+    profile: typeof candidateProfiles.$inferSelect;
+  }>
+>();
 
 function getCombinedSeedBank(): QuestionDTO[] {
   if (!cachedCombinedBank) {
@@ -170,35 +178,68 @@ export async function upsertQuestionsBatch(list: QuestionDTO[]): Promise<void> {
 
 /**
  * Seeds the complete verified question bank (curated + generated variants) idempotently into PostgreSQL.
+ * Uses a single-flight lock and only upserts missing rows to avoid concurrent write-lock contention on cold starts.
  */
 export async function ensureQuestionBankSeeded(): Promise<void> {
   if (questionBankSeeded) return;
-  try {
-    await upsertQuestionsBatch(getCombinedSeedBank());
+  if (questionBankSeedInFlight) {
+    await questionBankSeedInFlight;
+    return;
+  }
+
+  const runSeed = async () => {
+    const bank = getCombinedSeedBank();
+    const existingRows = await db.select({ id: questions.id }).from(questions);
+    const existingIds = new Set(existingRows.map((r) => r.id));
+    const missing = bank.filter((q) => !existingIds.has(q.id));
+
+    if (missing.length > 0) {
+      await upsertQuestionsBatch(missing);
+    }
     questionBankSeeded = true;
+  };
+
+  questionBankSeedInFlight = runSeed();
+  try {
+    await questionBankSeedInFlight;
   } catch (error) {
     console.error('Failed to seed verified question bank:', error);
     throw new Error('Could not prepare the practice questions right now.', { cause: error });
+  } finally {
+    questionBankSeedInFlight = null;
   }
 }
 
 /**
  * Atomically upserts user and initializes a clean Day-1 Student Profile
  * (Stage 1 Learn the Tricks + Rugby Target), all 48 skills at baseline, and unchecked 2027 key dates.
+ * Deduplicates concurrent calls per UID so parallel API requests never race on first login.
  */
-export async function getOrBootstrapUser(uid: string, email: string) {
-  try {
-    await ensureQuestionBankSeeded();
+export async function getOrBootstrapUser(
+  uid: string,
+  email: string,
+  options?: { seedQuestions?: boolean },
+) {
+  const shouldSeedQuestions = options?.seedQuestions !== false;
 
-    const userRows = await db
-      .insert(users)
-      .values({ uid, email })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: { email },
-      })
-      .returning();
-    const user = userRows[0];
+  const runBootstrap = async () => {
+    if (shouldSeedQuestions) {
+      await ensureQuestionBankSeeded();
+    }
+
+    const existingUsers = await db.select().from(users).where(eq(users.uid, uid));
+    let user = existingUsers[0];
+    if (!user || user.email !== email) {
+      const userRows = await db
+        .insert(users)
+        .values({ uid, email })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: { email },
+        })
+        .returning();
+      user = userRows[0];
+    }
 
     const existingProfiles = await db
       .select()
@@ -270,7 +311,7 @@ export async function getOrBootstrapUser(uid: string, email: string) {
 
     // Reset daily battery cleanly when calendar date rolls over & expire missed weekday streak
     const today = todayIsoDate();
-    if (profile.dailyDate !== today) {
+    if (profile && profile.dailyDate !== today) {
       const restedActive = profile.restedBonusArmed ? today : profile.restedBonusActiveDate;
       const missedWeekdays = profile.lastSessionDate
         ? countMissedWeekdaysBetween(profile.lastSessionDate, today)
@@ -292,6 +333,25 @@ export async function getOrBootstrapUser(uid: string, email: string) {
     }
 
     return { user, profile };
+  };
+
+  try {
+    const existing = bootstrapInFlight.get(uid);
+    if (existing) {
+      const result = await existing;
+      if (shouldSeedQuestions) {
+        await ensureQuestionBankSeeded();
+      }
+      return result;
+    }
+
+    const promise = runBootstrap();
+    bootstrapInFlight.set(uid, promise);
+    try {
+      return await promise;
+    } finally {
+      bootstrapInFlight.delete(uid);
+    }
   } catch (error) {
     console.error('Database user bootstrap failed:', error);
     throw new Error('Failed to load candidate profile.', { cause: error });
@@ -406,13 +466,21 @@ export async function getHubState(userId: number) {
     const vocabRows = await db
       .select()
       .from(vocabVaultCards)
-      .where(eq(vocabVaultCards.userId, userId));
+      .where(eq(vocabVaultCards.userId, userId))
+      .orderBy(vocabVaultCards.dueAt);
+
+    if (!profileRow) {
+      throw new Error('Candidate profile not found after bootstrap.');
+    }
 
     const balance = await getWeeklyDomainBalance(userId);
     const nowMs = Date.now();
     const today = todayIsoDate();
     const vocabDueCount = vocabRows.filter((v) => new Date(v.dueAt).getTime() <= nowMs).length;
     const vocabMasteredCount = vocabRows.filter((v) => v.mastered).length;
+    const vocabCards = vocabRows
+      .map((r) => toVocabCardDTO(r, nowMs))
+      .filter((x): x is VocabVaultCardDTO => x !== null);
 
     return {
       profile: {
@@ -443,6 +511,7 @@ export async function getHubState(userId: number) {
         dueCount: vocabDueCount,
         masteredCount: vocabMasteredCount,
       },
+      vocabCards,
       skillMastery: masteryRows.map((m) => ({
         skillCode: m.skillCode,
         domain: m.domain as DomainCode,
@@ -454,21 +523,22 @@ export async function getHubState(userId: number) {
         codexUnlocked: m.codexUnlocked,
       })),
       glitchShards: forgeRows.map(({ card, question }) => {
-        const dueMs = new Date(card.dueAt).getTime();
+        const dueDate = new Date(card.dueAt);
+        const dueMs = dueDate.getTime();
         const isUnlocked = dueMs <= nowMs;
         const hoursUntilUnlock = isUnlocked
           ? 0
           : Math.max(1, Math.ceil((dueMs - nowMs) / (1000 * 60 * 60)));
-        const stem = question.stemPayload as QuestionDTO['stemPayload'];
+        const stem = question.stemPayload as QuestionDTO['stemPayload'] | null;
         return {
           questionId: card.questionId,
           domain: question.domain as DomainCode,
           archetypeCode: question.archetypeCode,
           archetypeName: question.archetypeName,
-          promptPreview: stem.prompt.slice(0, 105),
+          promptPreview: String(stem?.prompt ?? '').slice(0, 105),
           fsrsStability: card.fsrsStability,
           fsrsDifficulty: card.fsrsDifficulty,
-          dueAt: card.dueAt.toISOString(),
+          dueAt: dueDate.toISOString(),
           isUnlocked,
           hoursUntilUnlock,
           consecutiveCleanSolves: card.consecutiveCleanSolves,
@@ -477,7 +547,7 @@ export async function getHubState(userId: number) {
         };
       }),
     };
-    } catch (error) {
+  } catch (error) {
     console.error('Failed to fetch Hub state:', error);
     throw new Error('Could not load your home page right now.', { cause: error });
   }
@@ -1377,7 +1447,8 @@ function toVocabCardDTO(
 ): VocabVaultCardDTO | null {
   const entry = findGlossaryEntry(row.wordKey);
   if (!entry) return null;
-  const dueMs = new Date(row.dueAt).getTime();
+  const dueDate = new Date(row.dueAt);
+  const dueMs = dueDate.getTime();
   return {
     wordKey: entry.wordKey,
     word: entry.word,
@@ -1391,7 +1462,7 @@ function toVocabCardDTO(
     fsrsStability: row.fsrsStability,
     fsrsDifficulty: row.fsrsDifficulty,
     fsrsReps: row.fsrsReps,
-    dueAt: row.dueAt.toISOString(),
+    dueAt: dueDate.toISOString(),
     isDue: dueMs <= nowMs,
     mastered: row.mastered,
   };

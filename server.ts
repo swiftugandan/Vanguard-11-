@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import crypto from 'crypto';
-import dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -41,8 +41,6 @@ import {
 import { ALL_48_SKILLS, CODEX_39_NODES, CORE_ACADEMIC_NODES } from './src/data/codexCatalog.ts';
 import { getTutorLessonGuide } from './src/data/tutorLessons.ts';
 import type { CalibrationMode, DomainCode, QuestionDTO, SocraticTurn, SourceMode } from './src/types/vanguard.ts';
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,6 +93,27 @@ function isGeminiKeyError(error: unknown): boolean {
   return /API_KEY|GEMINI_API_KEY|PERMISSION_DENIED|UNAUTHENTICATED|401|403/i.test(msg);
 }
 
+function isTransientDbWakeError(error: unknown): boolean {
+  let cursor: unknown = error;
+  for (let depth = 0; depth < 5 && cursor; depth++) {
+    const rec = cursor as { code?: unknown; message?: unknown; cause?: unknown };
+    const code = typeof rec.code === 'string' ? rec.code : '';
+    const msg = typeof rec.message === 'string' ? rec.message : '';
+    if (
+      ['57P03', '57P01', '57P02', '08001', '08006', 'ECONNREFUSED', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET'].includes(
+        code,
+      ) ||
+      /timeout exceeded when trying to connect|the database system is starting up|connection terminated unexpectedly/i.test(
+        msg,
+      )
+    ) {
+      return true;
+    }
+    cursor = rec.cause;
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -115,6 +134,12 @@ async function startServer() {
       res.json(state);
     } catch (error: unknown) {
       console.error('GET /api/hub error:', error);
+      if (isTransientDbWakeError(error)) {
+        res.status(503).json({
+          error: 'The study database is waking up. Please tap Try again in a few seconds.',
+        });
+        return;
+      }
       res.status(500).json({ error: 'Could not load your home page right now.' });
     }
   });
@@ -220,18 +245,28 @@ async function startServer() {
   // =========================================================================
   app.get('/api/vocab', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '', {
+        seedQuestions: false,
+      });
       const cards = await getVocabVault(user.id);
       res.json({ cards });
     } catch (error: unknown) {
       console.error('GET /api/vocab error:', error);
+      if (isTransientDbWakeError(error)) {
+        res.status(503).json({
+          error: 'The study database is waking up. Please try again in a few seconds.',
+        });
+        return;
+      }
       res.status(500).json({ error: 'Could not load your Word Vault right now.' });
     }
   });
 
   app.post('/api/vocab/save', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '', {
+        seedQuestions: false,
+      });
       const wordKey = typeof req.body?.wordKey === 'string' ? req.body.wordKey.trim().toLowerCase() : '';
       const sourcePassageTitle =
         typeof req.body?.sourcePassageTitle === 'string' ? req.body.sourcePassageTitle.trim() : null;
@@ -249,7 +284,9 @@ async function startServer() {
 
   app.post('/api/vocab/seed-starters', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '', {
+        seedQuestions: false,
+      });
       const cards = await seedStarterVocabWords(user.id);
       res.json({ cards });
     } catch (error: unknown) {
@@ -260,7 +297,9 @@ async function startServer() {
 
   app.post('/api/vocab/review', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '', {
+        seedQuestions: false,
+      });
       const wordKey = typeof req.body?.wordKey === 'string' ? req.body.wordKey.trim().toLowerCase() : '';
       if (!wordKey || typeof req.body?.isCorrect !== 'boolean') {
         res.status(400).json({ error: 'Valid wordKey and isCorrect boolean required.' });

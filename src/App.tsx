@@ -56,6 +56,7 @@ import type {
 interface HubPayload {
   profile: CandidateProfileDTO;
   vocabSummary?: { savedCount: number; dueCount: number; masteredCount: number };
+  vocabCards?: VocabVaultCardDTO[];
   skillMastery: SkillMasteryDTO[];
   glitchShards: GlitchShardDTO[];
 }
@@ -144,21 +145,27 @@ export default function App() {
         }
       });
 
-      const [res, vocabRes] = await Promise.all([
-        authFetch('/api/hub'),
-        authFetch('/api/vocab').catch(() => null),
-      ]);
-      const json = await res.json();
+      const res = await authFetch('/api/hub');
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || 'Could not load your home page.');
+        throw new Error(
+          typeof json?.error === 'string' && json.error
+            ? json.error
+            : 'Could not load your home page right now.',
+        );
       }
       const nextHub = json as HubPayload;
       setHubData(nextHub);
 
-      if (vocabRes && vocabRes.ok) {
-        const vJson = await vocabRes.json().catch(() => ({ cards: [] }));
-        if (Array.isArray(vJson.cards)) {
-          setVocabCards(vJson.cards as VocabVaultCardDTO[]);
+      if (Array.isArray(nextHub.vocabCards)) {
+        setVocabCards(nextHub.vocabCards);
+      } else {
+        const vocabRes = await authFetch('/api/vocab').catch(() => null);
+        if (vocabRes && vocabRes.ok) {
+          const vJson = await vocabRes.json().catch(() => ({ cards: [] }));
+          if (Array.isArray(vJson.cards)) {
+            setVocabCards(vJson.cards as VocabVaultCardDTO[]);
+          }
         }
       }
 
