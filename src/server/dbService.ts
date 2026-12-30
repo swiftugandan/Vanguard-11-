@@ -10,6 +10,7 @@ import {
   registrationMilestones,
   skillMastery,
   users,
+  vocabVaultCards,
 } from '../db/schema.ts';
 import {
   ALL_48_SKILLS,
@@ -23,10 +24,20 @@ import {
 } from '../data/questionGenerators.ts';
 import { VERIFIED_QUESTION_BANK } from '../data/verifiedQuestionBank.ts';
 import {
+  findGlossaryEntry,
+  STARTER_WORD_KEYS,
+  VOCAB_GLOSSARY,
+} from '../data/vocabGlossary.ts';
+import {
+  LINKED_PASSAGE_CATALOG,
+  WARWICKSHIRE_EXTRA_PACK_QUESTIONS,
+} from '../data/warwickshirePacks.ts';
+import {
   classifyDiagnosticBucket,
   computeEliminationAwareMasteryUpdate,
   computeFsrsTransition,
   computeParentReadinessEstimate,
+  computeVocabFsrsTransition,
   getDailyCapSeconds,
   selectAdaptiveQuestQueue,
 } from './psychometrics.ts';
@@ -35,6 +46,7 @@ import type {
   DomainCode,
   QuestionDTO,
   SourceMode,
+  VocabVaultCardDTO,
 } from '../types/vanguard.ts';
 
 let questionBankSeeded = false;
@@ -45,6 +57,7 @@ function getCombinedSeedBank(): QuestionDTO[] {
     cachedCombinedBank = [
       ...VERIFIED_QUESTION_BANK,
       ...CURATED_EXPANSION_BANK,
+      ...WARWICKSHIRE_EXTRA_PACK_QUESTIONS,
       ...buildInitialGeneratedQuestions(4),
     ];
   }
@@ -171,7 +184,7 @@ export async function ensureQuestionBankSeeded(): Promise<void> {
 
 /**
  * Atomically upserts user and initializes a clean Day-1 Student Profile
- * (Stage 2 + Rugby Target), all 48 skills at baseline, and unchecked 2027 key dates.
+ * (Stage 1 Learn the Tricks + Rugby Target), all 48 skills at baseline, and unchecked 2027 key dates.
  */
 export async function getOrBootstrapUser(uid: string, email: string) {
   try {
@@ -200,7 +213,7 @@ export async function getOrBootstrapUser(uid: string, email: string) {
         .values({
           userId: user.id,
           callsign: 'Vanguard-01',
-          activeSeason: 2,
+          activeSeason: 1,
           calibrationMode: 'RUGBY_BASELINE',
           parentPinHash: null,
           parentPinConfigured: false,
@@ -390,9 +403,16 @@ export async function getHubState(userId: number) {
       .where(and(eq(glitchForgeCards.userId, userId), eq(glitchForgeCards.retired, false)))
       .orderBy(glitchForgeCards.dueAt);
 
+    const vocabRows = await db
+      .select()
+      .from(vocabVaultCards)
+      .where(eq(vocabVaultCards.userId, userId));
+
     const balance = await getWeeklyDomainBalance(userId);
     const nowMs = Date.now();
     const today = todayIsoDate();
+    const vocabDueCount = vocabRows.filter((v) => new Date(v.dueAt).getTime() <= nowMs).length;
+    const vocabMasteredCount = vocabRows.filter((v) => v.mastered).length;
 
     return {
       profile: {
@@ -417,6 +437,11 @@ export async function getHubState(userId: number) {
           nvrSpatialPct: balance.nvrSpatialPct,
           totalAttempts: balance.totalAttempts,
         },
+      },
+      vocabSummary: {
+        savedCount: vocabRows.length,
+        dueCount: vocabDueCount,
+        masteredCount: vocabMasteredCount,
       },
       skillMastery: masteryRows.map((m) => ({
         skillCode: m.skillCode,
@@ -458,6 +483,79 @@ export async function getHubState(userId: number) {
   }
 }
 
+/**
+ * Swaps a Fix-It List question for a fresh unseen sibling variant of the SAME skill
+ * (minting a fresh deterministic variant for algorithmic/visual skills when needed)
+ * so spaced retries verify genuine skill transfer rather than rote memorisation.
+ */
+async function resolveSiblingVariantForFixIt(
+  origQ: QuestionDTO,
+  allQuestions: QuestionDTO[],
+  recentQuestionTimestamps: Map<string, number>,
+  usedSiblingIds: Set<string>,
+): Promise<QuestionDTO> {
+  const candidates = allQuestions
+    .filter(
+      (q) =>
+        q.archetypeCode === origQ.archetypeCode &&
+        q.id !== origQ.id &&
+        !usedSiblingIds.has(q.id),
+    )
+    .sort((a, b) => {
+      const seenA = recentQuestionTimestamps.get(a.id) ?? 0;
+      const seenB = recentQuestionTimestamps.get(b.id) ?? 0;
+      if (seenA !== seenB) return seenA - seenB;
+      return Math.abs(a.eloDifficulty - origQ.eloDifficulty) - Math.abs(b.eloDifficulty - origQ.eloDifficulty);
+    });
+
+  // Prefer an unseen sibling already in PostgreSQL
+  const unseenExisting = candidates.find((c) => !recentQuestionTimestamps.has(c.id));
+  if (unseenExisting) {
+    usedSiblingIds.add(unseenExisting.id);
+    return {
+      ...unseenExisting,
+      linkedForgeQuestionId: origQ.id,
+      isSiblingRetry: true,
+    };
+  }
+
+  // If this skill has a deterministic procedural generator, mint a brand-new unseen variant!
+  if (hasGeneratorForArchetype(origQ.archetypeCode)) {
+    let maxVariant = 4;
+    for (const q of allQuestions) {
+      if (q.archetypeCode !== origQ.archetypeCode) continue;
+      const m = /-V(\d+)$/.exec(q.id);
+      if (m) {
+        const num = Number(m[1]);
+        if (num > maxVariant) maxVariant = num;
+      }
+    }
+    const fresh = generateFreshVariant(origQ.archetypeCode, maxVariant + 1);
+    if (fresh) {
+      await upsertQuestionsBatch([fresh]);
+      allQuestions.push(fresh);
+      usedSiblingIds.add(fresh.id);
+      return {
+        ...fresh,
+        linkedForgeQuestionId: origQ.id,
+        isSiblingRetry: true,
+      };
+    }
+  }
+
+  // Fallback for qualitative skills: use the oldest-seen alternate item of the same skill if available
+  if (candidates.length > 0) {
+    usedSiblingIds.add(candidates[0].id);
+    return {
+      ...candidates[0],
+      linkedForgeQuestionId: origQ.id,
+      isSiblingRetry: true,
+    };
+  }
+
+  return origQ;
+}
+
 export async function generateQuestForUser(params: {
   userId: number;
   mode: SourceMode;
@@ -469,25 +567,8 @@ export async function generateQuestForUser(params: {
 }) {
   try {
     const allQuestions = await fetchAllQuestions();
-    if (params.specificQuestionIds && params.specificQuestionIds.length > 0) {
-      const set = new Set(params.specificQuestionIds);
-      return allQuestions.filter((q) => set.has(q.id));
-    }
 
-    const [profile] = await db
-      .select()
-      .from(candidateProfiles)
-      .where(eq(candidateProfiles.userId, params.userId));
-
-    const masteryRows = await db
-      .select()
-      .from(skillMastery)
-      .where(eq(skillMastery.userId, params.userId));
-    const masteryMap = new Map(
-      masteryRows.map((m) => [m.skillCode, { studentElo: m.studentElo, pLearned: m.pLearned }]),
-    );
-
-    // Fetch 30-day question history so unseen questions always come first
+    // Fetch 30-day question history so unseen questions & sibling Fix-It variants always come first
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const recentAttemptRows = await db
       .select({
@@ -503,6 +584,40 @@ export async function generateQuestForUser(params: {
       const prev = recentQuestionTimestamps.get(row.questionId) ?? 0;
       if (ts > prev) recentQuestionTimestamps.set(row.questionId, ts);
     }
+
+    if (params.specificQuestionIds && params.specificQuestionIds.length > 0) {
+      const set = new Set(params.specificQuestionIds);
+      const exactMatches = allQuestions.filter((q) => set.has(q.id));
+      if (params.mode === 'GLITCH_FORGE') {
+        const usedSiblings = new Set<string>();
+        const swapped: QuestionDTO[] = [];
+        for (const origQ of exactMatches) {
+          swapped.push(
+            await resolveSiblingVariantForFixIt(
+              origQ,
+              allQuestions,
+              recentQuestionTimestamps,
+              usedSiblings,
+            ),
+          );
+        }
+        return swapped;
+      }
+      return exactMatches;
+    }
+
+    const [profile] = await db
+      .select()
+      .from(candidateProfiles)
+      .where(eq(candidateProfiles.userId, params.userId));
+
+    const masteryRows = await db
+      .select()
+      .from(skillMastery)
+      .where(eq(skillMastery.userId, params.userId));
+    const masteryMap = new Map(
+      masteryRows.map((m) => [m.skillCode, { studentElo: m.studentElo, pLearned: m.pLearned }]),
+    );
 
     // If drilling a generated skill and the student has seen most variants, mint fresh deterministic variants!
     if (params.archetypeFilter && hasGeneratorForArchetype(params.archetypeFilter)) {
@@ -540,15 +655,28 @@ export async function generateQuestForUser(params: {
     const unlockedForgeIds = activeCards
       .filter((c) => new Date(c.dueAt).getTime() <= now.getTime())
       .map((c) => c.questionId);
+    const unlockedSet = new Set(unlockedForgeIds);
 
     if (params.mode === 'GLITCH_FORGE') {
       const targetIds = unlockedForgeIds.length > 0 ? unlockedForgeIds : activeCards.map((c) => c.questionId);
       const forgeSet = new Set(targetIds);
-      const forgeQs = allQuestions.filter((q) => forgeSet.has(q.id));
-      return forgeQs.slice(0, params.count);
+      const forgeQs = allQuestions.filter((q) => forgeSet.has(q.id)).slice(0, params.count);
+      const usedSiblings = new Set<string>();
+      const swapped: QuestionDTO[] = [];
+      for (const origQ of forgeQs) {
+        swapped.push(
+          await resolveSiblingVariantForFixIt(
+            origQ,
+            allQuestions,
+            recentQuestionTimestamps,
+            usedSiblings,
+          ),
+        );
+      }
+      return swapped;
     }
 
-    return selectAdaptiveQuestQueue({
+    const queue = selectAdaptiveQuestQueue({
       allQuestions,
       masteryMap,
       recentDomainCounts: balance.counts,
@@ -560,9 +688,78 @@ export async function generateQuestForUser(params: {
       recentQuestionTimestamps,
       excludeQuestionIds: params.excludeQuestionIds,
     });
+
+    // Also upgrade any unlocked Fix-It cards woven into Daily Practice to fresh sibling variants!
+    const usedIds = new Set(queue.map((q) => q.id));
+    const upgradedQueue: QuestionDTO[] = [];
+    for (const q of queue) {
+      if (unlockedSet.has(q.id)) {
+        upgradedQueue.push(
+          await resolveSiblingVariantForFixIt(q, allQuestions, recentQuestionTimestamps, usedIds),
+        );
+      } else {
+        upgradedQueue.push(q);
+      }
+    }
+    return upgradedQueue;
   } catch (error) {
     console.error('Failed to generate quest:', error);
     throw new Error('Could not prepare your practice questions right now.', { cause: error });
+  }
+}
+
+/**
+ * Generates a coherent 6-question GL Reading Comprehension Passage set
+ * (keeping all 6 questions linked to one multi-paragraph passage in exact 1→6 order).
+ */
+export async function generateLinkedPassageSet(userId: number, requestedGroupId?: string | null) {
+  try {
+    const allQuestions = await fetchAllQuestions();
+    const byId = new Map(allQuestions.map((q) => [q.id, q]));
+
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const recentAttemptRows = await db
+      .select({
+        questionId: attempts.questionId,
+        createdAt: attempts.createdAt,
+      })
+      .from(attempts)
+      .where(and(eq(attempts.userId, userId), gte(attempts.createdAt, thirtyDaysAgo)));
+
+    const lastSeenByQ = new Map<string, number>();
+    for (const row of recentAttemptRows) {
+      const ts = row.createdAt.getTime();
+      if (ts > (lastSeenByQ.get(row.questionId) ?? 0)) {
+        lastSeenByQ.set(row.questionId, ts);
+      }
+    }
+
+    let chosenMeta = requestedGroupId
+      ? LINKED_PASSAGE_CATALOG.find((p) => p.groupId === requestedGroupId)
+      : undefined;
+
+    if (!chosenMeta) {
+      const scored = LINKED_PASSAGE_CATALOG.map((meta) => {
+        const maxSeen = meta.questionIds.reduce(
+          (max, qid) => Math.max(max, lastSeenByQ.get(qid) ?? 0),
+          0,
+        );
+        return { meta, maxSeen };
+      }).sort((a, b) => a.maxSeen - b.maxSeen);
+      chosenMeta = scored[0].meta;
+    }
+
+    const passageQuestions = chosenMeta.questionIds
+      .map((qid) => byId.get(qid))
+      .filter((q): q is QuestionDTO => Boolean(q));
+
+    return {
+      passageMeta: chosenMeta,
+      questions: passageQuestions,
+    };
+  } catch (error) {
+    console.error('Failed to generate linked reading passage set:', error);
+    throw new Error('Could not open the reading passage right now.', { cause: error });
   }
 }
 
@@ -672,7 +869,51 @@ export async function generateWarwickshireMiniPaper(userId: number) {
       },
     ];
 
+    const questionsById = new Map(allQuestions.map((q) => [q.id, q]));
+
     const sections = sectionSpecs.map((spec, idx) => {
+      // Section 1: Serve a coherent 4-question linked GL reading passage!
+      if (spec.domain === 'ENGLISH' && LINKED_PASSAGE_CATALOG.length > 0) {
+        const leastRecentPassage = [...LINKED_PASSAGE_CATALOG].sort((a, b) => {
+          const maxA = a.questionIds.reduce(
+            (m, qid) => Math.max(m, recentQuestionTimestamps.get(qid) ?? 0),
+            0,
+          );
+          const maxB = b.questionIds.reduce(
+            (m, qid) => Math.max(m, recentQuestionTimestamps.get(qid) ?? 0),
+            0,
+          );
+          return maxA - maxB;
+        })[0];
+
+        const linkedQuestions = leastRecentPassage.questionIds
+          .map((qid) => questionsById.get(qid))
+          .filter((q): q is QuestionDTO => Boolean(q))
+          .slice(0, spec.questionCount);
+
+        if (linkedQuestions.length === spec.questionCount) {
+          const scoredIds = new Set(linkedQuestions.map((q) => q.id));
+          const domainPool = allQuestions.filter((q) => q.domain === 'ENGLISH');
+          const exampleQuestion =
+            domainPool.find(
+              (q) => !scoredIds.has(q.id) && !q.stemPayload.passageGroupId && q.stretchTier === 1,
+            ) ??
+            domainPool.find((q) => !scoredIds.has(q.id)) ??
+            null;
+
+          return {
+            sectionIndex: idx,
+            domain: spec.domain,
+            title: spec.title,
+            subtitle: `Linked Reading Passage: “${leastRecentPassage.title}”`,
+            officialWeightLabel: spec.officialWeightLabel,
+            durationSeconds: spec.durationSeconds,
+            exampleQuestion,
+            questions: linkedQuestions,
+          };
+        }
+      }
+
       // Pick 1 extra question so index 0 (Tier 1 preferred) serves as the GL practice example
       const picked = selectAdaptiveQuestQueue({
         allQuestions,
@@ -732,6 +973,8 @@ export async function recordAttemptAndPsychometrics(params: {
   cleanErasesCount: number;
   scannerFoulsCount: number;
   responseTimeMs: number;
+  hintUsed?: boolean;
+  linkedForgeQuestionId?: string | null;
 }) {
   try {
     const [questionRow] = await db
@@ -750,6 +993,7 @@ export async function recordAttemptAndPsychometrics(params: {
     const isCorrect =
       Boolean(params.selectedOption) &&
       params.selectedOption!.trim().toUpperCase() === questionRow.correctOption.trim().toUpperCase();
+    const hintUsed = Boolean(params.hintUsed);
 
     const [existingSkill] = await db
       .select()
@@ -772,6 +1016,7 @@ export async function recordAttemptAndPsychometrics(params: {
       questionElo: questionRow.eloDifficulty,
       isCorrect,
       eliminatedCount: params.eliminatedOptions.length,
+      hintUsed,
     });
 
     const bucket = classifyDiagnosticBucket({
@@ -788,7 +1033,7 @@ export async function recordAttemptAndPsychometrics(params: {
     const prevMedian = existingSkill?.medianSolveMs ?? params.responseTimeMs;
     const nextMedian = Math.round(prevMedian * 0.65 + params.responseTimeMs * 0.35);
     const codexUnlocked =
-      Boolean(existingSkill?.codexUnlocked) || (isCorrect && masteryUpdate.nextPLearned >= 0.62);
+      Boolean(existingSkill?.codexUnlocked) || (isCorrect && !hintUsed && masteryUpdate.nextPLearned >= 0.62);
 
     await db
       .insert(skillMastery)
@@ -817,14 +1062,15 @@ export async function recordAttemptAndPsychometrics(params: {
         },
       });
 
-    // Update FSRS Glitch Forge
+    // Update FSRS Glitch Forge (crediting the original Fix-It card when solved via a sibling variant!)
+    const forgeTargetQuestionId = params.linkedForgeQuestionId || params.questionId;
     const [existingCard] = await db
       .select()
       .from(glitchForgeCards)
       .where(
         and(
           eq(glitchForgeCards.userId, params.userId),
-          eq(glitchForgeCards.questionId, params.questionId),
+          eq(glitchForgeCards.questionId, forgeTargetQuestionId),
         ),
       );
 
@@ -832,50 +1078,69 @@ export async function recordAttemptAndPsychometrics(params: {
     const today = todayIsoDate();
 
     if (!isCorrect || existingCard) {
-      const nextFsrs = computeFsrsTransition({
-        existing: existingCard
-          ? {
-              fsrsStability: existingCard.fsrsStability,
-              fsrsDifficulty: existingCard.fsrsDifficulty,
-              fsrsReps: existingCard.fsrsReps,
-              fsrsLapses: existingCard.fsrsLapses,
-              consecutiveCleanSolves: existingCard.consecutiveCleanSolves,
-              lastCleanSolveDate: existingCard.lastCleanSolveDate,
-              retired: existingCard.retired,
-            }
-          : null,
-        isCorrect,
-        isSlow: bucket === 'FRAGILE_SLOW_FLUENCY',
-        todayIso: today,
-      });
-
-      await db
-        .insert(glitchForgeCards)
-        .values({
-          userId: params.userId,
-          questionId: params.questionId,
-          ...nextFsrs,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: [glitchForgeCards.userId, glitchForgeCards.questionId],
-          set: {
-            ...nextFsrs,
+      // Hinted 2nd-try correct answers keep an active Fix-It card progressing gently without retiring
+      // until the child proves independent 1st-try fluency.
+      if (isCorrect && hintUsed && existingCard) {
+        const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        await db
+          .update(glitchForgeCards)
+          .set({
+            dueAt: tomorrow,
             updatedAt: new Date(),
-          },
+          })
+          .where(
+            and(
+              eq(glitchForgeCards.userId, params.userId),
+              eq(glitchForgeCards.questionId, forgeTargetQuestionId),
+            ),
+          );
+        shardEvent = 'PROGRESSED';
+      } else {
+        const nextFsrs = computeFsrsTransition({
+          existing: existingCard
+            ? {
+                fsrsStability: existingCard.fsrsStability,
+                fsrsDifficulty: existingCard.fsrsDifficulty,
+                fsrsReps: existingCard.fsrsReps,
+                fsrsLapses: existingCard.fsrsLapses,
+                consecutiveCleanSolves: existingCard.consecutiveCleanSolves,
+                lastCleanSolveDate: existingCard.lastCleanSolveDate,
+                retired: existingCard.retired,
+              }
+            : null,
+          isCorrect,
+          isSlow: bucket === 'FRAGILE_SLOW_FLUENCY',
+          todayIso: today,
         });
 
-      if (!isCorrect) {
-        shardEvent = 'MINTED';
-      } else if (nextFsrs.retired) {
-        shardEvent = 'RETIRED';
-      } else {
-        shardEvent = 'PROGRESSED';
+        await db
+          .insert(glitchForgeCards)
+          .values({
+            userId: params.userId,
+            questionId: forgeTargetQuestionId,
+            ...nextFsrs,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: [glitchForgeCards.userId, glitchForgeCards.questionId],
+            set: {
+              ...nextFsrs,
+              updatedAt: new Date(),
+            },
+          });
+
+        if (!isCorrect) {
+          shardEvent = 'MINTED';
+        } else if (nextFsrs.retired) {
+          shardEvent = 'RETIRED';
+        } else {
+          shardEvent = 'PROGRESSED';
+        }
       }
     }
 
     // Daily Goal & Points computation (Stage 4 uses 15-minute light cap)
-    const dailyCap = getDailyCapSeconds(profile?.activeSeason ?? 2);
+    const dailyCap = getDailyCapSeconds(profile?.activeSeason ?? 1);
     const activeSecondsDelta = Math.min(180, Math.max(5, Math.round(params.responseTimeMs / 1000)));
     const nextDailySeconds = (profile?.dailyActiveSeconds ?? 0) + activeSecondsDelta;
     const batteryFullNow = nextDailySeconds >= dailyCap;
@@ -1023,6 +1288,12 @@ export async function getParentAnalytics(userId: number) {
       if (a.placeholderUsed) totalPlaceholders++;
     }
 
+    const vocabRows = await db
+      .select()
+      .from(vocabVaultCards)
+      .where(eq(vocabVaultCards.userId, userId));
+
+    const nowMs = Date.now();
     const totalForge = forgeCards.length;
     const retiredForge = forgeCards.filter((c) => c.retired).length;
     const forgeClearRate = totalForge > 0 ? Math.round((retiredForge / totalForge) * 100) : 100;
@@ -1058,6 +1329,11 @@ export async function getParentAnalytics(userId: number) {
         retiredCount: retiredForge,
         clearRatePct: forgeClearRate,
       },
+      vocabSummary: {
+        savedCount: vocabRows.length,
+        dueCount: vocabRows.filter((v) => new Date(v.dueAt).getTime() <= nowMs).length,
+        masteredCount: vocabRows.filter((v) => v.mastered).length,
+      },
       masteryNodes: masteryRows.map((m) => ({
         skillCode: m.skillCode,
         domain: m.domain as DomainCode,
@@ -1090,6 +1366,200 @@ export async function getParentAnalytics(userId: number) {
   }
 }
 
+// ============================================================================
+// 11+ VOCABULARY WORD VAULT (FSRS SPACED RECALL)
+// ============================================================================
+
+function toVocabCardDTO(
+  row: typeof vocabVaultCards.$inferSelect,
+  nowMs: number,
+): VocabVaultCardDTO | null {
+  const entry = findGlossaryEntry(row.wordKey);
+  if (!entry) return null;
+  const dueMs = new Date(row.dueAt).getTime();
+  return {
+    wordKey: entry.wordKey,
+    word: entry.word,
+    partOfSpeech: entry.partOfSpeech,
+    definition: entry.definition,
+    example: entry.example,
+    synonyms: entry.synonyms,
+    antonym: entry.antonym,
+    tier: entry.tier,
+    sourcePassageTitle: row.sourcePassageTitle,
+    fsrsStability: row.fsrsStability,
+    fsrsDifficulty: row.fsrsDifficulty,
+    fsrsReps: row.fsrsReps,
+    dueAt: row.dueAt.toISOString(),
+    isDue: dueMs <= nowMs,
+    mastered: row.mastered,
+  };
+}
+
+export async function getVocabVault(userId: number): Promise<VocabVaultCardDTO[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(vocabVaultCards)
+      .where(eq(vocabVaultCards.userId, userId))
+      .orderBy(vocabVaultCards.dueAt);
+
+    const nowMs = Date.now();
+    return rows
+      .map((r) => toVocabCardDTO(r, nowMs))
+      .filter((x): x is VocabVaultCardDTO => x !== null);
+  } catch (error) {
+    console.error('Failed to load Word Vault:', error);
+    throw new Error('Could not load your Word Vault right now.', { cause: error });
+  }
+}
+
+export async function saveWordToVocabVault(
+  userId: number,
+  wordKey: string,
+  sourcePassageTitle?: string | null,
+): Promise<VocabVaultCardDTO> {
+  try {
+    const entry = findGlossaryEntry(wordKey);
+    if (!entry) {
+      throw new Error('That word is not in the curated 11+ vocabulary glossary.');
+    }
+
+    const now = new Date();
+    const inserted = await db
+      .insert(vocabVaultCards)
+      .values({
+        userId,
+        wordKey: entry.wordKey,
+        word: entry.word,
+        sourcePassageTitle: sourcePassageTitle ? sourcePassageTitle.slice(0, 120) : null,
+        fsrsStability: 1.5,
+        fsrsDifficulty: 5.0,
+        fsrsReps: 0,
+        fsrsLapses: 0,
+        dueAt: now,
+        mastered: false,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [vocabVaultCards.userId, vocabVaultCards.wordKey],
+        set: {
+          sourcePassageTitle: sourcePassageTitle
+            ? sourcePassageTitle.slice(0, 120)
+            : sql`vocab_vault_cards.source_passage_title`,
+          updatedAt: now,
+        },
+      })
+      .returning();
+
+    const dto = toVocabCardDTO(inserted[0], Date.now());
+    if (!dto) throw new Error('Unable to save word to Word Vault.');
+    return dto;
+  } catch (error) {
+    console.error('Failed to save Word Vault card:', error);
+    throw new Error('Could not save that word right now.', { cause: error });
+  }
+}
+
+export async function seedStarterVocabWords(userId: number): Promise<VocabVaultCardDTO[]> {
+  try {
+    const now = new Date();
+    const validStarterEntries = STARTER_WORD_KEYS.map((k) =>
+      VOCAB_GLOSSARY.find((g) => g.wordKey === k),
+    ).filter((g): g is NonNullable<typeof g> => Boolean(g));
+
+    if (validStarterEntries.length > 0) {
+      await db
+        .insert(vocabVaultCards)
+        .values(
+          validStarterEntries.map((entry) => ({
+            userId,
+            wordKey: entry.wordKey,
+            word: entry.word,
+            sourcePassageTitle: 'Warwickshire 11+ Starter Pack',
+            fsrsStability: 1.5,
+            fsrsDifficulty: 5.0,
+            fsrsReps: 0,
+            fsrsLapses: 0,
+            dueAt: now,
+            mastered: false,
+            updatedAt: now,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+
+    return await getVocabVault(userId);
+  } catch (error) {
+    console.error('Failed to seed starter words:', error);
+    throw new Error('Could not load starter 11+ words right now.', { cause: error });
+  }
+}
+
+export async function reviewVocabCard(
+  userId: number,
+  wordKey: string,
+  isCorrect: boolean,
+): Promise<VocabVaultCardDTO> {
+  try {
+    const entry = findGlossaryEntry(wordKey);
+    if (!entry) {
+      throw new Error('Word not found in glossary.');
+    }
+
+    const [existing] = await db
+      .select()
+      .from(vocabVaultCards)
+      .where(
+        and(eq(vocabVaultCards.userId, userId), eq(vocabVaultCards.wordKey, entry.wordKey)),
+      );
+
+    const nextFsrs = computeVocabFsrsTransition({
+      existing: existing
+        ? {
+            fsrsStability: existing.fsrsStability,
+            fsrsDifficulty: existing.fsrsDifficulty,
+            fsrsReps: existing.fsrsReps,
+            fsrsLapses: existing.fsrsLapses,
+          }
+        : {
+            fsrsStability: 1.5,
+            fsrsDifficulty: 5.0,
+            fsrsReps: 0,
+            fsrsLapses: 0,
+          },
+      isCorrect,
+    });
+
+    const now = new Date();
+    const updated = await db
+      .insert(vocabVaultCards)
+      .values({
+        userId,
+        wordKey: entry.wordKey,
+        word: entry.word,
+        sourcePassageTitle: existing?.sourcePassageTitle ?? '1-Minute Flash Drill',
+        ...nextFsrs,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [vocabVaultCards.userId, vocabVaultCards.wordKey],
+        set: {
+          ...nextFsrs,
+          updatedAt: now,
+        },
+      })
+      .returning();
+
+    const dto = toVocabCardDTO(updated[0], Date.now());
+    if (!dto) throw new Error('Could not update Word Vault card.');
+    return dto;
+  } catch (error) {
+    console.error('Failed to review vocab card:', error);
+    throw new Error('Could not save your vocabulary review right now.', { cause: error });
+  }
+}
+
 /**
  * Resets demo/practice progress to a clean Day-1 state while preserving
  * Parent PIN, school target, study stage, nickname, and 2027 milestones.
@@ -1101,6 +1571,7 @@ export async function resetCandidateProgress(userId: number): Promise<void> {
       await tx.delete(attempts).where(eq(attempts.userId, userId));
       await tx.delete(glitchForgeCards).where(eq(glitchForgeCards.userId, userId));
       await tx.delete(omrScans).where(eq(omrScans.userId, userId));
+      await tx.delete(vocabVaultCards).where(eq(vocabVaultCards.userId, userId));
 
       await tx
         .update(skillMastery)

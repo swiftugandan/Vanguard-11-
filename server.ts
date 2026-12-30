@@ -16,15 +16,20 @@ import {
 } from './src/db/schema.ts';
 import {
   fetchAllQuestions,
+  generateLinkedPassageSet,
   generateQuestForUser,
   generateWarwickshireMiniPaper,
   getHubState,
   getOrBootstrapUser,
   getParentAnalytics,
   getTutorLessonWorkedExample,
+  getVocabVault,
   hashPin,
   recordAttemptAndPsychometrics,
   resetCandidateProgress,
+  reviewVocabCard,
+  saveWordToVocabVault,
+  seedStarterVocabWords,
   verifyPinHash,
 } from './src/server/dbService.ts';
 import {
@@ -193,6 +198,82 @@ async function startServer() {
     }
   });
 
+  app.post('/api/passages/generate', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const groupId = typeof req.body?.groupId === 'string' ? req.body.groupId.trim() : null;
+      const result = await generateLinkedPassageSet(user.id, groupId);
+      res.json({
+        sessionId: crypto.randomUUID(),
+        mode: 'DIGITAL_DAILY' as SourceMode,
+        passageMeta: result.passageMeta,
+        questions: result.questions,
+      });
+    } catch (error: unknown) {
+      console.error('POST /api/passages/generate error:', error);
+      res.status(500).json({ error: 'Could not open this reading passage right now.' });
+    }
+  });
+
+  // =========================================================================
+  // 11+ VOCABULARY WORD VAULT ROUTES
+  // =========================================================================
+  app.get('/api/vocab', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const cards = await getVocabVault(user.id);
+      res.json({ cards });
+    } catch (error: unknown) {
+      console.error('GET /api/vocab error:', error);
+      res.status(500).json({ error: 'Could not load your Word Vault right now.' });
+    }
+  });
+
+  app.post('/api/vocab/save', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const wordKey = typeof req.body?.wordKey === 'string' ? req.body.wordKey.trim().toLowerCase() : '';
+      const sourcePassageTitle =
+        typeof req.body?.sourcePassageTitle === 'string' ? req.body.sourcePassageTitle.trim() : null;
+      if (!wordKey || wordKey.length > 40) {
+        res.status(400).json({ error: 'Please provide a valid vocabulary word.' });
+        return;
+      }
+      const card = await saveWordToVocabVault(user.id, wordKey, sourcePassageTitle);
+      res.json({ card });
+    } catch (error: unknown) {
+      console.error('POST /api/vocab/save error:', error);
+      res.status(400).json({ error: 'Could not save that word to your Word Vault.' });
+    }
+  });
+
+  app.post('/api/vocab/seed-starters', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const cards = await seedStarterVocabWords(user.id);
+      res.json({ cards });
+    } catch (error: unknown) {
+      console.error('POST /api/vocab/seed-starters error:', error);
+      res.status(500).json({ error: 'Could not load starter 11+ words right now.' });
+    }
+  });
+
+  app.post('/api/vocab/review', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
+      const wordKey = typeof req.body?.wordKey === 'string' ? req.body.wordKey.trim().toLowerCase() : '';
+      if (!wordKey || typeof req.body?.isCorrect !== 'boolean') {
+        res.status(400).json({ error: 'Valid wordKey and isCorrect boolean required.' });
+        return;
+      }
+      const card = await reviewVocabCard(user.id, wordKey, req.body.isCorrect);
+      res.json({ card });
+    } catch (error: unknown) {
+      console.error('POST /api/vocab/review error:', error);
+      res.status(500).json({ error: 'Could not save your flash drill result right now.' });
+    }
+  });
+
   app.post('/api/attempts', requireAuth, async (req: AuthRequest, res) => {
     try {
       const { user } = await getOrBootstrapUser(req.user!.uid, req.user!.email ?? '');
@@ -215,6 +296,9 @@ async function startServer() {
         cleanErasesCount: Math.max(0, Number(body.cleanErasesCount) || 0),
         scannerFoulsCount: Math.max(0, Number(body.scannerFoulsCount) || 0),
         responseTimeMs: Math.max(500, Math.min(600000, Number(body.responseTimeMs) || 15000)),
+        hintUsed: Boolean(body.hintUsed),
+        linkedForgeQuestionId:
+          typeof body.linkedForgeQuestionId === 'string' ? body.linkedForgeQuestionId : null,
       });
 
       res.json(result);

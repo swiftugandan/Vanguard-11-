@@ -10,6 +10,7 @@ import {
   Flag,
   Gamepad2,
   HelpCircle,
+  Lightbulb,
   Lock,
   PenTool,
   Pointer,
@@ -32,6 +33,7 @@ import { SEASONS } from '../data/codexCatalog.ts';
 import { playDoodleSound } from '../lib/doodleSoundFx.ts';
 import { AnalogueWallClock } from './AnalogueWallClock.tsx';
 import { DoodleBuddy, GoofyFishIcon } from './DoodleBuddy.tsx';
+import { InteractivePassage } from './InteractivePassage.tsx';
 import { MarginScratchpad, type InkStroke } from './MarginScratchpad.tsx';
 import { NvrSvgRenderer } from './NvrSvgRenderer.tsx';
 import { SocraticSidekickDrawer } from './SocraticSidekickDrawer.tsx';
@@ -56,6 +58,8 @@ interface FocusArenaProps {
   initialSnapshot?: CachedSession | null;
   arcadeEnabled?: boolean;
   soundMuted?: boolean;
+  savedWordKeys?: Set<string>;
+  onSaveVocabWord?: (wordKey: string, passageTitle?: string) => Promise<void> | void;
   overrideDurationSeconds?: number;
   skipClockCalibration?: boolean;
   embeddedSectionLabel?: string;
@@ -87,6 +91,8 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
   initialSnapshot,
   arcadeEnabled = true,
   soundMuted = false,
+  savedWordKeys,
+  onSaveVocabWord,
   overrideDurationSeconds,
   skipClockCalibration = false,
   embeddedSectionLabel,
@@ -98,6 +104,15 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
 }) => {
   const validSnapshot =
     initialSnapshot && initialSnapshot.sessionId === sessionId ? initialSnapshot : null;
+
+  const isLinkedPassageSet = useMemo(() => {
+    const firstGroup = questions[0]?.stemPayload.passageGroupId;
+    return Boolean(
+      firstGroup &&
+        questions.length > 1 &&
+        questions.every((q) => q.stemPayload.passageGroupId === firstGroup),
+    );
+  }, [questions]);
 
   const seasonConfig = useMemo(
     () => SEASONS.find((s) => s.season === activeSeason) ?? SEASONS[1],
@@ -182,6 +197,8 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
             shardEvent: saved.shardEvent ?? null,
             codexNewlyUnlocked: Boolean(saved.codexNewlyUnlocked),
             diagnosticBucket: saved.diagnosticBucket,
+            firstTryWrongOption: saved.firstTryWrongOption ?? null,
+            hintUsed: Boolean(saved.hintUsed),
           }
         : {
             selectedOption: null,
@@ -197,6 +214,8 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
             xpAwarded: 0,
             shardEvent: null,
             codexNewlyUnlocked: false,
+            firstTryWrongOption: null,
+            hintUsed: false,
           };
     }
     return init;
@@ -600,6 +619,43 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
     }
   };
 
+  /**
+   * Before-Answer Socratic Retry (Untimed practice only):
+   * - On a 1st miss, gives 1 distractor-specific clue without spoiling the answer letter
+   *   and lets the student pick a fresh 2nd try.
+   * - On a correct pick OR on the 2nd try, submits the attempt cleanly to PostgreSQL.
+   */
+  const handleUntimedCheckAnswer = () => {
+    if (!currentQuestion || !currentState || !currentState.selectedOption) return;
+    const isMatch =
+      currentState.selectedOption.trim().toUpperCase() ===
+      currentQuestion.correctOption.trim().toUpperCase();
+
+    if (!isMatch && !currentState.hintUsed) {
+      playDoodleSound('gentleNudge', studySfxMuted);
+      const wrongCode = currentState.selectedOption;
+      const nextEliminated =
+        currentQuestion.omrFormat === 'SINGLE_A_E' &&
+        !currentState.eliminatedOptions.includes(wrongCode)
+          ? [...currentState.eliminatedOptions, wrongCode]
+          : currentState.eliminatedOptions;
+
+      updateCurrentState({
+        firstTryWrongOption: wrongCode,
+        hintUsed: true,
+        selectedOption: null,
+        dualLeft: null,
+        dualRight: null,
+        eliminatedOptions: nextEliminated,
+      });
+      setPendingSwitch(null);
+      setOmrEraserActive(false);
+      return;
+    }
+
+    submitSingleQuestion(currentQuestion, currentState);
+  };
+
   const submitSingleQuestion = async (q: QuestionDTO, st: QuestionLocalState) => {
     if (activeQuestionIdRef.current === q.id) {
       flushActiveQuestionTime();
@@ -616,6 +672,8 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
       cleanErasesCount: st.cleanErasesCount,
       scannerFoulsCount: st.scannerFoulsCount,
       responseTimeMs: elapsedMs,
+      hintUsed: Boolean(st.hintUsed),
+      linkedForgeQuestionId: q.linkedForgeQuestionId ?? null,
     };
 
     try {
@@ -1100,6 +1158,12 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
                     <span className="font-semibold text-amber-700">Fix-It Retry (2× pts)</span>
                   </>
                 )}
+                {currentQuestion.isSiblingRetry && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-[#0284C7]">Fresh Twist · Same Skill</span>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
@@ -1144,25 +1208,22 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
               </div>
             )}
 
-            {/* Reading Passage */}
+            {/* Reading Passage (with clickable 11+ Tier-2 vocabulary in untimed practice only!) */}
             {currentQuestion.stemPayload.passageParagraphs && (
-              <article className="rounded-2xl border border-[#E5E1D6] bg-white p-6 sm:p-7 space-y-4">
-                <div className="space-y-0.5 border-b border-[#EFECE3] pb-3">
-                  <h2 className="font-display text-lg font-semibold text-slate-900">
-                    {currentQuestion.stemPayload.passageTitle}
-                  </h2>
-                  {currentQuestion.stemPayload.passageAuthor && (
-                    <p className="text-xs text-slate-500">
-                      {currentQuestion.stemPayload.passageAuthor}
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-3.5 text-[15px] leading-[1.75] text-slate-800">
-                  {currentQuestion.stemPayload.passageParagraphs.map((para, i) => (
-                    <p key={i}>{para}</p>
-                  ))}
-                </div>
-              </article>
+              <InteractivePassage
+                title={currentQuestion.stemPayload.passageTitle}
+                author={currentQuestion.stemPayload.passageAuthor}
+                paragraphs={currentQuestion.stemPayload.passageParagraphs}
+                interactiveVocabEnabled={!isExamMode}
+                savedWordKeys={savedWordKeys}
+                soundMuted={studySfxMuted}
+                linkedLabel={
+                  isLinkedPassageSet
+                    ? `Linked Reading Passage · Question ${currentIdx + 1} of ${questions.length}`
+                    : undefined
+                }
+                onSaveWord={onSaveVocabWord}
+              />
             )}
 
             {/* Question Prompt */}
@@ -1511,6 +1572,28 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
             </div>
           )}
 
+          {/* 1-Hint Before-Answer Socratic Retry Banner (Untimed Practice Only) */}
+          {!isExamMode &&
+            !currentState.submitted &&
+            currentState.hintUsed &&
+            currentState.firstTryWrongOption && (
+              <div
+                role="status"
+                className="rounded-xl border-2 border-[#1E293B] bg-[#FEFCE8] px-4 py-3.5 flex items-start gap-3 shadow-[3px_3px_0_#1E293B]"
+              >
+                <Lightbulb className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 text-xs sm:text-sm text-slate-800">
+                  <div className="font-bold text-slate-900">
+                    Almost! Not {currentState.firstTryWrongOption} — here’s a clue for your 2nd try:
+                  </div>
+                  <p className="leading-relaxed">
+                    {currentQuestion.distractorMap[currentState.firstTryWrongOption]?.socraticCue ??
+                      currentQuestion.verifiedSolution.anchorRule}
+                  </p>
+                </div>
+              </div>
+            )}
+
           {bypassNotice && (
             <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
               {bypassNotice}
@@ -1653,10 +1736,10 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
                   <button
                     type="button"
                     disabled={!currentState.selectedOption}
-                    onClick={() => submitSingleQuestion(currentQuestion, currentState)}
+                    onClick={handleUntimedCheckAnswer}
                     className="sketch-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold disabled:opacity-40 cursor-pointer whitespace-nowrap"
                   >
-                    <span>Check Answer</span>
+                    <span>{currentState.hintUsed ? 'Check 2nd Try' : 'Check Answer'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 ) : (
@@ -1725,7 +1808,9 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
                       <>
                         <CheckCircle2 className="w-5 h-5 text-emerald-700" />
                         <span className="text-emerald-950">
-                          Nice work! Answer {currentQuestion.correctOption}
+                          {currentState.hintUsed
+                            ? `Got it on your 2nd try! Answer ${currentQuestion.correctOption}`
+                            : `Nice work! Answer ${currentQuestion.correctOption}`}
                         </span>
                       </>
                     ) : (

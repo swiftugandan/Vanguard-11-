@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bookmark,
   BookOpen,
   CalendarCheck,
   Clock,
@@ -28,6 +29,7 @@ export type WorkspaceView =
   | 'PAPER'
   | 'CODEX'
   | 'FORGE'
+  | 'VAULT'
   | 'ARCADE'
   | 'PARENT';
 export type ParentTab = 'OVERVIEW' | 'HEATMAP' | 'PAPER_BRIDGE' | 'MILESTONES';
@@ -39,6 +41,7 @@ interface WorkspaceShellProps {
   hasActivePractice: boolean;
   profile: CandidateProfileDTO | null;
   readyFixCount: number;
+  vocabDueCount?: number;
   arcadeEnabled: boolean;
   arcadeTokens: number;
   launchingQuest: boolean;
@@ -63,6 +66,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   hasActivePractice,
   profile,
   readyFixCount,
+  vocabDueCount = 0,
   arcadeEnabled,
   arcadeTokens,
   launchingQuest,
@@ -251,6 +255,26 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 <BookOpen className="w-4 h-4 shrink-0" />
                 {!rail && <span className="truncate">Skill Guide</span>}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onNavigateView('VAULT');
+                setMobileOpen(false);
+              }}
+              title="Word Vault"
+              className={navBtnClass(view === 'VAULT')}
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Bookmark className="w-4 h-4 shrink-0 text-[#0284C7]" />
+                {!rail && <span className="truncate">Word Vault</span>}
+              </span>
+              {!rail && vocabDueCount > 0 && (
+                <span className="font-mono text-xs font-bold text-amber-700 tabular-nums">
+                  {vocabDueCount}
+                </span>
+              )}
             </button>
 
             {arcadeEnabled && (

@@ -16,6 +16,7 @@ import type { TutorLessonGuide } from '../data/tutorLessons.ts';
 import type { DomainCode, QuestionDTO, SkillMasteryDTO } from '../types/vanguard.ts';
 import { playDoodleSound } from '../lib/doodleSoundFx.ts';
 import { DoodleBuddy } from './DoodleBuddy.tsx';
+import { InteractivePassage } from './InteractivePassage.tsx';
 import { NvrSvgRenderer } from './NvrSvgRenderer.tsx';
 
 interface TutorLessonViewProps {
@@ -25,6 +26,8 @@ interface TutorLessonViewProps {
   mastery?: SkillMasteryDTO;
   busy?: boolean;
   soundMuted?: boolean;
+  savedWordKeys?: Set<string>;
+  onSaveVocabWord?: (wordKey: string, passageTitle?: string) => Promise<void> | void;
   onStartSkillDrill: (skillCode: string) => void;
   onBack: () => void;
 }
@@ -45,6 +48,8 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
   mastery,
   busy = false,
   soundMuted = false,
+  savedWordKeys,
+  onSaveVocabWord,
   onStartSkillDrill,
   onBack,
 }) => {
@@ -298,23 +303,15 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
             )}
 
             {exampleQuestion.stemPayload.passageParagraphs && (
-              <article className="rounded-2xl border border-[#E5E1D6] bg-white p-5 sm:p-6 space-y-3">
-                <div className="border-b border-[#EFECE3] pb-2">
-                  <h3 className="font-display text-base font-semibold text-slate-900">
-                    {exampleQuestion.stemPayload.passageTitle}
-                  </h3>
-                  {exampleQuestion.stemPayload.passageAuthor && (
-                    <p className="text-xs text-slate-500">
-                      {exampleQuestion.stemPayload.passageAuthor}
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-3 text-[15px] leading-[1.75] text-slate-800">
-                  {exampleQuestion.stemPayload.passageParagraphs.map((para, i) => (
-                    <p key={i}>{para}</p>
-                  ))}
-                </div>
-              </article>
+              <InteractivePassage
+                title={exampleQuestion.stemPayload.passageTitle}
+                author={exampleQuestion.stemPayload.passageAuthor}
+                paragraphs={exampleQuestion.stemPayload.passageParagraphs}
+                interactiveVocabEnabled
+                savedWordKeys={savedWordKeys}
+                soundMuted={soundMuted}
+                onSaveWord={onSaveVocabWord}
+              />
             )}
 
             <div className="space-y-2.5">

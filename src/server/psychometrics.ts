@@ -33,6 +33,7 @@ export function computeEliminationAwareMasteryUpdate(params: {
   isCorrect: boolean;
   eliminatedCount: number;
   totalOptions?: number;
+  hintUsed?: boolean;
 }) {
   const {
     currentElo,
@@ -41,18 +42,22 @@ export function computeEliminationAwareMasteryUpdate(params: {
     isCorrect,
     eliminatedCount,
     totalOptions = 5,
+    hintUsed = false,
   } = params;
 
   const kRemaining = Math.max(1, Math.min(totalOptions, totalOptions - eliminatedCount));
   const pGuess = Math.min(0.65, 1 / kRemaining);
   const pSlip = 0.08;
-  const pTransit = 0.14;
+  // Calibrated learning transit: strong on clean unassisted solves, moderated on hinted 2nd tries,
+  // and minimal (0.02) on misses so repeated errors never drift mastery upward near the floor.
+  const pTransit = isCorrect ? (hintUsed ? 0.06 : 0.14) : 0.02;
 
   const prior = Math.max(0.05, Math.min(0.98, currentPLearned));
 
   let posterior: number;
   if (isCorrect) {
-    const num = prior * (1 - pSlip);
+    const effectiveSlip = hintUsed ? 0.18 : pSlip;
+    const num = prior * (1 - effectiveSlip);
     const den = num + (1 - prior) * pGuess;
     posterior = den > 0 ? num / den : prior;
   } else {
@@ -72,9 +77,10 @@ export function computeEliminationAwareMasteryUpdate(params: {
 
   const expectedCorrect = 1 / (1 + Math.pow(10, (questionElo - currentElo) / 400));
   const strategicBonus = !isCorrect && eliminatedCount >= 3 ? 0.2 : 0;
+  const actualScore = isCorrect ? (hintUsed ? 0.72 : 1) : strategicBonus;
   const kFactor = 28;
   const nextElo = Math.round(
-    Math.max(850, Math.min(1650, currentElo + kFactor * ((isCorrect ? 1 : strategicBonus) - expectedCorrect))),
+    Math.max(850, Math.min(1650, currentElo + kFactor * (actualScore - expectedCorrect))),
   );
 
   return {
@@ -199,6 +205,58 @@ export function computeFsrsTransition(params: {
     consecutiveCleanSolves: nextCleanSolves,
     lastCleanSolveDate: params.todayIso,
     retired,
+  };
+}
+
+/**
+ * FSRS Word Vault Transition for 11+ Vocabulary Flash Drills.
+ * - Correct recall: schedules next review via FSRS Good (min 24h), marks mastered after 3 reps & stability >= 4.0.
+ * - Missed recall: resets interval to 12 hours so the word resurfaces soon without overwhelming the child.
+ */
+export function computeVocabFsrsTransition(params: {
+  existing: {
+    fsrsStability: number;
+    fsrsDifficulty: number;
+    fsrsReps: number;
+    fsrsLapses: number;
+  };
+  isCorrect: boolean;
+}) {
+  const now = new Date();
+  const baseCard: Card = createEmptyCard(now);
+  baseCard.stability = params.existing.fsrsStability;
+  baseCard.difficulty = params.existing.fsrsDifficulty;
+  baseCard.reps = params.existing.fsrsReps;
+  baseCard.lapses = params.existing.fsrsLapses;
+
+  const rating = params.isCorrect ? Rating.Good : Rating.Again;
+  const scheduled = scheduler.repeat(baseCard, now)[rating].card;
+
+  if (!params.isCorrect) {
+    const retryIn12h = new Date(now.getTime() + 12 * 60 * 60 * 1000);
+    return {
+      fsrsStability: Number(Math.max(1.0, scheduled.stability || 1.2).toFixed(3)),
+      fsrsDifficulty: Number(Math.min(10, Math.max(1, scheduled.difficulty || 5.8)).toFixed(3)),
+      fsrsReps: 0,
+      fsrsLapses: params.existing.fsrsLapses + 1,
+      dueAt: retryIn12h,
+      mastered: false,
+    };
+  }
+
+  const nextReps = params.existing.fsrsReps + 1;
+  const nextStability = Number(Math.max(1.8, scheduled.stability || 2.4).toFixed(3));
+  const minTomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const nextDue = scheduled.due > minTomorrow ? scheduled.due : minTomorrow;
+  const mastered = nextReps >= 3 && nextStability >= 4.0;
+
+  return {
+    fsrsStability: nextStability,
+    fsrsDifficulty: Number(Math.min(10, Math.max(1, scheduled.difficulty || 4.5)).toFixed(3)),
+    fsrsReps: nextReps,
+    fsrsLapses: params.existing.fsrsLapses,
+    dueAt: nextDue,
+    mastered,
   };
 }
 

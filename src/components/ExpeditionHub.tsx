@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   BookOpen,
   Clock,
   Compass,
@@ -30,18 +31,21 @@ interface ExpeditionHubProps {
   profile: CandidateProfileDTO;
   skillMastery: SkillMasteryDTO[];
   glitchShards: GlitchShardDTO[];
+  vocabSummary?: { savedCount: number; dueCount: number; masteredCount: number };
   resumableSession?: CachedSession | null;
   arcadeEnabled: boolean;
   arcadeTokens: number;
   onResumeSession?: () => void;
   onDismissResumable?: () => void;
   onStartDailyQuest: () => void;
+  onStartLinkedPassage: () => void;
   onStartAirlockRaid: (count: 8 | 16) => void;
   onStartWarwickshirePaper: () => void;
   onOpenTutorLesson: (skillCode: string) => void;
   onStartGuildQuest: (domain: DomainCode) => void;
   onOpenCodex: () => void;
   onOpenForge: () => void;
+  onOpenWordVault: () => void;
   onOpenArcade: () => void;
   onStartTour?: () => void;
   busy?: boolean;
@@ -64,18 +68,21 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
   profile,
   skillMastery,
   glitchShards,
+  vocabSummary = { savedCount: 0, dueCount: 0, masteredCount: 0 },
   resumableSession = null,
   arcadeEnabled,
   arcadeTokens,
   onResumeSession,
   onDismissResumable,
   onStartDailyQuest,
+  onStartLinkedPassage,
   onStartAirlockRaid,
   onStartWarwickshirePaper,
   onOpenTutorLesson,
   onStartGuildQuest,
   onOpenCodex,
   onOpenForge,
+  onOpenWordVault,
   onOpenArcade,
   onStartTour,
   busy = false,
@@ -407,17 +414,22 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
         </div>
       </section>
 
-      {/* Quick Study Tools + Goofy Arcade Reward Card */}
-      <section data-tour="study-tools" className={`grid grid-cols-1 gap-6 ${arcadeEnabled ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+      {/* Quick Study Tools + Word Vault + Goofy Arcade */}
+      <section
+        data-tour="study-tools"
+        className={`grid grid-cols-1 gap-5 ${
+          arcadeEnabled ? 'md:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-3'
+        }`}
+      >
         <button
           type="button"
           onClick={onOpenForge}
-          className="sketch-card-interactive text-left rounded-2xl p-6 flex items-center justify-between gap-4 cursor-pointer"
+          className="sketch-card-interactive text-left rounded-2xl p-5 flex items-center justify-between gap-3 cursor-pointer"
         >
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <RotateCcw className="w-4 h-4 text-amber-600" />
-              <span className="font-medium">Double points</span>
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              <RotateCcw className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="font-medium">2× pts</span>
               {readyFixCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -427,58 +439,84 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
                 </>
               )}
             </div>
-            <h2 className="font-display text-xl font-bold text-slate-900">Fix-It List</h2>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            <h2 className="font-display text-lg font-bold text-slate-900">Fix-It List</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
               {readyFixCount > 0
-                ? `Retry ${readyFixCount} tricky question${readyFixCount === 1 ? '' : 's'} to beat them for good.`
+                ? `Retry ${readyFixCount} tricky skill${readyFixCount === 1 ? '' : 's'} with fresh twists.`
                 : glitchShards.length > 0
-                  ? `${glitchShards.length} question${glitchShards.length === 1 ? '' : 's'} resting before your next try.`
-                  : 'Tricky questions land here so you can conquer them later.'}
+                  ? `${glitchShards.length} resting before your next try.`
+                  : 'Missed questions return here as fresh sibling twists.'}
             </p>
           </div>
-          <DoodleBuddy mood={readyFixCount > 0 ? 'fix' : 'cheer'} size={54} />
+          <DoodleBuddy mood={readyFixCount > 0 ? 'fix' : 'cheer'} size={48} />
         </button>
 
         <button
           type="button"
           onClick={onOpenCodex}
-          className="sketch-card-interactive text-left rounded-2xl p-6 flex items-center justify-between gap-4 cursor-pointer"
+          className="sketch-card-interactive text-left rounded-2xl p-5 flex items-center justify-between gap-3 cursor-pointer"
         >
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <BookOpen className="w-4 h-4 text-[#0284C7]" />
-              <span className="tabular-nums font-medium">{unlockedTipsCount} of 48 unlocked</span>
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              <BookOpen className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+              <span className="tabular-nums font-medium">{unlockedTipsCount}/48 unlocked</span>
             </div>
-            <h2 className="font-display text-xl font-bold text-slate-900">Skill Guide</h2>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Quick one-line tricks for English, Maths, word puzzles, and shapes.
+            <h2 className="font-display text-lg font-bold text-slate-900">Skill Guide</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Step-by-step tutor lessons and quick tricks for all 48 skills.
             </p>
           </div>
-          <DoodleBuddy mood="search" size={54} />
+          <DoodleBuddy mood="search" size={48} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenWordVault}
+          className="sketch-card-interactive text-left rounded-2xl bg-[#F0F9FF] p-5 flex items-center justify-between gap-3 cursor-pointer"
+        >
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              <Bookmark className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+              <span className="tabular-nums font-medium">
+                {vocabSummary.savedCount > 0
+                  ? vocabSummary.dueCount > 0
+                    ? `${vocabSummary.dueCount} due now`
+                    : `${vocabSummary.savedCount} saved`
+                  : '1-min drill'}
+              </span>
+            </div>
+            <h2 className="font-display text-lg font-bold text-slate-900">Word Vault</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {vocabSummary.savedCount > 0
+                ? 'Run a 1-minute flash drill on your saved 11+ vocabulary (+1 Token).'
+                : 'Save tricky 11+ passage words and drill synonyms & opposites.'}
+            </p>
+          </div>
+          <DoodleBuddy mood="think" size={48} />
         </button>
 
         {arcadeEnabled && (
           <button
             type="button"
             onClick={onOpenArcade}
-            className="sketch-card-interactive text-left rounded-2xl bg-[#FEF9C3] p-6 flex items-center justify-between gap-4 cursor-pointer"
+            className="sketch-card-interactive text-left rounded-2xl bg-[#FEF9C3] p-5 flex items-center justify-between gap-3 cursor-pointer"
           >
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs text-slate-700">
-                <Gamepad2 className="w-4 h-4 text-[#0284C7]" />
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 text-xs text-slate-700">
+                <Gamepad2 className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
                 <span className="font-mono font-bold tabular-nums text-amber-900">
-                  {arcadeTokens} token{arcadeTokens === 1 ? '' : 's'} ready
+                  {arcadeTokens} token{arcadeTokens === 1 ? '' : 's'}
                 </span>
               </div>
-              <h2 className="font-display text-xl font-bold text-slate-900">Goofy Arcade</h2>
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <h2 className="font-display text-lg font-bold text-slate-900">Goofy Arcade</h2>
+              <p className="text-xs text-slate-700 leading-relaxed">
                 {arcadeTokens > 0
-                  ? 'Spend a token on Pencil Vault, Fish Flop Catch, or Paper Plane Fling!'
-                  : 'Finish a practice set to win a Game Token for silly doodle games.'}
+                  ? 'Spend a token on Pencil Vault, Fish Flop Catch, or Paper Plane!'
+                  : 'Finish a practice set or Word Vault drill to earn a token.'}
               </p>
             </div>
             <div className="flex flex-col items-center gap-1 shrink-0">
-              <GoofyFishIcon size={44} className="animate-doodle-wiggle" />
+              <GoofyFishIcon size={40} className="animate-doodle-wiggle" />
               <ArrowRight className="w-4 h-4 text-slate-700" />
             </div>
           </button>
@@ -534,7 +572,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
                   </div>
                 </div>
 
-                <div className="px-5 pb-5">
+                <div className="px-5 pb-5 space-y-2">
                   <button
                     type="button"
                     disabled={busy}
@@ -543,6 +581,17 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
                   >
                     Practice {guild.name}
                   </button>
+                  {guild.domain === 'ENGLISH' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onStartLinkedPassage}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/75 px-3 py-2 text-xs font-semibold text-[#0284C7] hover:bg-sky-100/80 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>6-Q Reading Passage</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );

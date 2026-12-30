@@ -24,6 +24,8 @@ export interface QuestionLocalStateSnapshot {
   shardEvent: 'MINTED' | 'PROGRESSED' | 'RETIRED' | null;
   codexNewlyUnlocked: boolean;
   diagnosticBucket?: string;
+  firstTryWrongOption?: string | null;
+  hintUsed?: boolean;
 }
 
 export interface CachedSession {

@@ -35,6 +35,7 @@ import { FocusArena } from './components/FocusArena.tsx';
 import { GoofyArcade } from './components/GoofyArcade.tsx';
 import { TutorLessonView } from './components/TutorLessonView.tsx';
 import { WarwickshirePaperSimulator } from './components/WarwickshirePaperSimulator.tsx';
+import { WordVaultView } from './components/WordVaultView.tsx';
 import { GoofyFishIcon } from './components/DoodleBuddy.tsx';
 import { HeroGoofyfishScene, type ArcadeGameId } from './components/SubjectDoodles.tsx';
 import { ParentPinModal } from './components/ParentPinModal.tsx';
@@ -48,11 +49,13 @@ import type {
   QuestionDTO,
   SkillMasteryDTO,
   SourceMode,
+  VocabVaultCardDTO,
   WarwickshirePaperDTO,
 } from './types/vanguard.ts';
 
 interface HubPayload {
   profile: CandidateProfileDTO;
+  vocabSummary?: { savedCount: number; dueCount: number; masteredCount: number };
   skillMastery: SkillMasteryDTO[];
   glitchShards: GlitchShardDTO[];
 }
@@ -97,6 +100,8 @@ export default function App() {
   const [activeLesson, setActiveLesson] = useState<ActiveTutorLesson | null>(null);
   const [activePaper, setActivePaper] = useState<WarwickshirePaperDTO | null>(null);
   const [resumableSession, setResumableSession] = useState<CachedSession | null>(null);
+  const [vocabCards, setVocabCards] = useState<VocabVaultCardDTO[]>([]);
+  const [loadingVocab, setLoadingVocab] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [parentToken, setParentToken] = useState<string | null>(null);
   const [arcadeState, setArcadeState] = useState<ArcadeState>(() => loadArcadeState('default'));
@@ -110,6 +115,7 @@ export default function App() {
         setArcadeState(loadArcadeState(nextUser.uid));
       } else {
         setHubData(null);
+        setVocabCards([]);
         setParentToken(null);
         setArenaSession(null);
         setActiveLesson(null);
@@ -138,13 +144,23 @@ export default function App() {
         }
       });
 
-      const res = await authFetch('/api/hub');
+      const [res, vocabRes] = await Promise.all([
+        authFetch('/api/hub'),
+        authFetch('/api/vocab').catch(() => null),
+      ]);
       const json = await res.json();
       if (!res.ok) {
         throw new Error(json.error || 'Could not load your home page.');
       }
       const nextHub = json as HubPayload;
       setHubData(nextHub);
+
+      if (vocabRes && vocabRes.ok) {
+        const vJson = await vocabRes.json().catch(() => ({ cards: [] }));
+        if (Array.isArray(vJson.cards)) {
+          setVocabCards(vJson.cards as VocabVaultCardDTO[]);
+        }
+      }
 
       // Award a daily goal bonus token once per day when today's goal is reached
       if (user && nextHub.profile.dailyActiveSeconds >= nextHub.profile.dailyCapSeconds) {
@@ -170,6 +186,107 @@ export default function App() {
       );
     } finally {
       setLoadingHub(false);
+    }
+  };
+
+  const refreshVocabVault = async () => {
+    setLoadingVocab(true);
+    try {
+      const res = await authFetch('/api/vocab');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.cards)) {
+          setVocabCards(data.cards as VocabVaultCardDTO[]);
+        }
+      }
+    } finally {
+      setLoadingVocab(false);
+    }
+  };
+
+  const handleSaveVocabWord = async (wordKey: string, sourcePassageTitle?: string) => {
+    try {
+      const res = await authFetch('/api/vocab/save', {
+        method: 'POST',
+        body: JSON.stringify({ wordKey, sourcePassageTitle }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const savedCard = data.card as VocabVaultCardDTO | undefined;
+      if (savedCard) {
+        setVocabCards((prev) => {
+          const exists = prev.some((c) => c.wordKey === savedCard.wordKey);
+          return exists
+            ? prev.map((c) => (c.wordKey === savedCard.wordKey ? savedCard : c))
+            : [savedCard, ...prev];
+        });
+      }
+    } catch {
+      // ignore transient offline save errors cleanly
+    }
+  };
+
+  const handleSeedStarterWords = async () => {
+    try {
+      const res = await authFetch('/api/vocab/seed-starters', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.cards)) {
+        setVocabCards(data.cards as VocabVaultCardDTO[]);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleReviewVocabWord = async (wordKey: string, isCorrect: boolean) => {
+    try {
+      const res = await authFetch('/api/vocab/review', {
+        method: 'POST',
+        body: JSON.stringify({ wordKey, isCorrect }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const updated = data.card as VocabVaultCardDTO | undefined;
+      if (updated) {
+        setVocabCards((prev) =>
+          prev.map((c) => (c.wordKey === updated.wordKey ? updated : c)),
+        );
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const launchLinkedPassage = async (groupId?: string) => {
+    setLaunchingQuest(true);
+    setHubError(null);
+    try {
+      const res = await authFetch('/api/passages/generate', {
+        method: 'POST',
+        body: JSON.stringify({ groupId: groupId ?? null }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not open this reading passage right now.');
+      }
+      if (!data.questions || data.questions.length === 0) {
+        throw new Error('No reading passage questions found right now.');
+      }
+      setResumableSession(null);
+      setArenaSession({
+        sessionId: data.sessionId,
+        mode: 'DIGITAL_DAILY',
+        questions: data.questions,
+      });
+      navigateView('ARENA');
+    } catch (err: unknown) {
+      setHubError(err instanceof Error ? err.message : 'Could not open reading passage.');
+    } finally {
+      setLaunchingQuest(false);
     }
   };
 
@@ -506,6 +623,18 @@ export default function App() {
   }
 
   const readyFixCount = hubData?.glitchShards.filter((s) => s.isUnlocked).length ?? 0;
+  const savedWordKeys = new Set(vocabCards.map((c) => c.wordKey));
+  const vocabSummaryLive = {
+    savedCount: vocabCards.length || hubData?.vocabSummary?.savedCount || 0,
+    dueCount:
+      vocabCards.length > 0
+        ? vocabCards.filter((c) => c.isDue).length
+        : (hubData?.vocabSummary?.dueCount ?? 0),
+    masteredCount:
+      vocabCards.length > 0
+        ? vocabCards.filter((c) => c.mastered).length
+        : (hubData?.vocabSummary?.masteredCount ?? 0),
+  };
 
   const breadcrumb =
     view === 'HUB'
@@ -518,15 +647,17 @@ export default function App() {
             ? 'Warwickshire GL 4-Section Mini-Paper'
             : view === 'FORGE'
               ? 'Fix-It List'
-              : view === 'ARCADE'
-                ? 'Goofy Arcade'
-                : view === 'ARENA'
-                  ? arenaSession?.mode === 'AIRLOCK_RAID'
-                    ? 'Practice / Timed Exam'
-                    : arenaSession?.mode === 'GLITCH_FORGE'
-                      ? 'Practice / Fix-It Retry'
-                      : 'Practice / Daily Set'
-                  : `Parent / ${PARENT_TAB_TITLES[parentTab]}`;
+              : view === 'VAULT'
+                ? 'Word Vault'
+                : view === 'ARCADE'
+                  ? 'Goofy Arcade'
+                  : view === 'ARENA'
+                    ? arenaSession?.mode === 'AIRLOCK_RAID'
+                      ? 'Practice / Timed Exam'
+                      : arenaSession?.mode === 'GLITCH_FORGE'
+                        ? 'Practice / Fix-It Retry'
+                        : 'Practice / Daily Set'
+                    : `Parent / ${PARENT_TAB_TITLES[parentTab]}`;
 
   const studentSoundToggle = (
     <button
@@ -626,6 +757,7 @@ export default function App() {
         hasActivePractice={Boolean(arenaSession)}
         profile={hubData?.profile ?? null}
         readyFixCount={readyFixCount}
+        vocabDueCount={vocabSummaryLive.dueCount}
         arcadeEnabled={arcadeState.arcadeEnabled}
         arcadeTokens={arcadeState.tokens}
         launchingQuest={launchingQuest}
@@ -634,6 +766,7 @@ export default function App() {
         onNavigateView={(next) => {
           navigateView(next);
           if (next === 'HUB') loadHub();
+          if (next === 'VAULT') refreshVocabVault();
         }}
         onSelectParentTab={(tab) => {
           setParentTab(tab);
@@ -667,11 +800,13 @@ export default function App() {
             key={arenaSession.sessionId}
             sessionId={arenaSession.sessionId}
             mode={arenaSession.mode}
-            activeSeason={hubData?.profile.activeSeason ?? 2}
+            activeSeason={hubData?.profile.activeSeason ?? 1}
             questions={arenaSession.questions}
             initialSnapshot={arenaSession.initialSnapshot}
             arcadeEnabled={arcadeState.arcadeEnabled}
             soundMuted={arcadeState.soundMuted}
+            savedWordKeys={savedWordKeys}
+            onSaveVocabWord={handleSaveVocabWord}
             onSessionCompleted={handleSessionCompleted}
             onOpenArcade={() => {
               setArenaSession(null);
@@ -693,6 +828,8 @@ export default function App() {
             mastery={hubData?.skillMastery.find((m) => m.skillCode === activeLesson.skill.code)}
             busy={launchingQuest}
             soundMuted={arcadeState.soundMuted}
+            savedWordKeys={savedWordKeys}
+            onSaveVocabWord={handleSaveVocabWord}
             onStartSkillDrill={(skillCode) => {
               const exId = activeLesson.exampleQuestion?.id;
               setActiveLesson(null);
@@ -713,7 +850,7 @@ export default function App() {
           <WarwickshirePaperSimulator
             key={activePaper.paperId}
             paper={activePaper}
-            activeSeason={hubData?.profile.activeSeason ?? 2}
+            activeSeason={hubData?.profile.activeSeason ?? 1}
             arcadeEnabled={arcadeState.arcadeEnabled}
             soundMuted={arcadeState.soundMuted}
             onPaperCompleted={handlePaperCompleted}
@@ -732,6 +869,19 @@ export default function App() {
               navigateView('HUB');
               loadHub();
             }}
+          />
+        ) : view === 'VAULT' ? (
+          <WordVaultView
+            cards={vocabCards}
+            loading={loadingVocab}
+            soundMuted={arcadeState.soundMuted}
+            arcadeEnabled={arcadeState.arcadeEnabled}
+            onSaveWord={handleSaveVocabWord}
+            onSeedStarters={handleSeedStarterWords}
+            onReviewWord={handleReviewVocabWord}
+            onDrillCompleted={handleSessionCompleted}
+            onOpenArcade={() => navigateView('ARCADE')}
+            onStartLinkedPassage={() => launchLinkedPassage()}
           />
         ) : view === 'ARCADE' && arcadeState.arcadeEnabled ? (
           <GoofyArcade
@@ -787,6 +937,7 @@ export default function App() {
                 profile={hubData.profile}
                 skillMastery={hubData.skillMastery}
                 glitchShards={hubData.glitchShards}
+                vocabSummary={vocabSummaryLive}
                 busy={launchingQuest}
                 resumableSession={resumableSession}
                 arcadeEnabled={arcadeState.arcadeEnabled}
@@ -812,6 +963,7 @@ export default function App() {
                     count: hubData.profile.activeSeason === 4 ? 5 : 8,
                   })
                 }
+                onStartLinkedPassage={() => launchLinkedPassage()}
                 onStartAirlockRaid={(count: 8 | 16) =>
                   launchQuest({ mode: 'AIRLOCK_RAID', count })
                 }
@@ -822,6 +974,10 @@ export default function App() {
                 }
                 onOpenCodex={() => navigateView('CODEX')}
                 onOpenForge={() => navigateView('FORGE')}
+                onOpenWordVault={() => {
+                  navigateView('VAULT');
+                  refreshVocabVault();
+                }}
                 onOpenArcade={() => navigateView('ARCADE')}
                 onStartTour={handleStartGettingStartedTour}
               />

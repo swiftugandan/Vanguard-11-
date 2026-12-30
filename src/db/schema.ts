@@ -24,7 +24,7 @@ export const candidateProfiles = pgTable('candidate_profiles', {
     .notNull()
     .unique(),
   callsign: text('callsign').notNull().default('Vanguard-01'),
-  activeSeason: integer('active_season').notNull().default(2),
+  activeSeason: integer('active_season').notNull().default(1),
   calibrationMode: text('calibration_mode').notNull().default('RUGBY_BASELINE'),
   parentPinHash: text('parent_pin_hash'),
   parentPinConfigured: boolean('parent_pin_configured').notNull().default(false),
@@ -159,4 +159,26 @@ export const registrationMilestones = pgTable(
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (table) => [uniqueIndex('milestones_user_code_idx').on(table.userId, table.code)],
+);
+
+export const vocabVaultCards = pgTable(
+  'vocab_vault_cards',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    wordKey: text('word_key').notNull(),
+    word: text('word').notNull(),
+    sourcePassageTitle: text('source_passage_title'),
+    fsrsStability: doublePrecision('fsrs_stability').notNull().default(1.8),
+    fsrsDifficulty: doublePrecision('fsrs_difficulty').notNull().default(5.0),
+    fsrsReps: integer('fsrs_reps').notNull().default(0),
+    fsrsLapses: integer('fsrs_lapses').notNull().default(0),
+    dueAt: timestamp('due_at').notNull(),
+    mastered: boolean('mastered').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('vocab_vault_user_word_idx').on(table.userId, table.wordKey)],
 );

@@ -78,6 +78,11 @@ interface ParentAnalyticsPayload {
     retiredCount: number;
     clearRatePct: number;
   };
+  vocabSummary?: {
+    savedCount: number;
+    dueCount: number;
+    masteredCount: number;
+  };
   masteryNodes: Array<{
     skillCode: string;
     domain: DomainCode;
@@ -444,6 +449,32 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
                 </div>
               </div>
             </section>
+
+            {data.vocabSummary && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-2.5 text-xs text-slate-600">
+                <span className="font-semibold text-slate-800">11+ Word Vault</span>
+                <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                  <span>
+                    <strong className="font-semibold text-slate-900">
+                      {data.vocabSummary.savedCount}
+                    </strong>{' '}
+                    saved
+                  </span>
+                  <span>
+                    <strong className="font-semibold text-emerald-700">
+                      {data.vocabSummary.masteredCount}
+                    </strong>{' '}
+                    mastered
+                  </span>
+                  <span>
+                    <strong className="font-semibold text-indigo-700">
+                      {data.vocabSummary.dueCount}
+                    </strong>{' '}
+                    due for flash review
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Target Schools & Study Stage + How He's Solving */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">

@@ -48,6 +48,7 @@ export interface NvrPanel {
 export interface StemPayload {
   prompt: string;
   instruction?: string;
+  passageGroupId?: string;
   passageTitle?: string;
   passageAuthor?: string;
   passageParagraphs?: string[];
@@ -100,6 +101,9 @@ export interface QuestionDTO {
   verifiedSolution: VerifiedSolution;
   distractorMap: Record<string, DistractorDiagnostic>;
   eloDifficulty: number;
+  /** Present when a Fix-It List retry serves a fresh sibling variant of the missed skill */
+  linkedForgeQuestionId?: string;
+  isSiblingRetry?: boolean;
 }
 
 export interface CandidateProfileDTO {
@@ -212,4 +216,36 @@ export interface WarwickshirePaperDTO {
   title: string;
   sections: WarwickshirePaperSectionDTO[];
 }
+
+export interface VocabGlossaryEntry {
+  wordKey: string;
+  word: string;
+  partOfSpeech: 'noun' | 'verb' | 'adjective' | 'adverb';
+  definition: string;
+  example: string;
+  synonyms: [string, string];
+  antonym: string;
+  tier: 1 | 2;
+  /** Optional inflected forms matched inside reading passages (e.g. "reluctantly") */
+  forms?: string[];
+}
+
+export interface VocabVaultCardDTO {
+  wordKey: string;
+  word: string;
+  partOfSpeech: 'noun' | 'verb' | 'adjective' | 'adverb';
+  definition: string;
+  example: string;
+  synonyms: [string, string];
+  antonym: string;
+  tier: 1 | 2;
+  sourcePassageTitle: string | null;
+  fsrsStability: number;
+  fsrsDifficulty: number;
+  fsrsReps: number;
+  dueAt: string;
+  isDue: boolean;
+  mastered: boolean;
+}
+
 
