@@ -14,6 +14,7 @@ import {
 import type { CodexNodeMeta } from '../data/codexCatalog.ts';
 import type { TutorLessonGuide } from '../data/tutorLessons.ts';
 import type { DomainCode, QuestionDTO, SkillMasteryDTO } from '../types/vanguard.ts';
+import { playDoodleSound } from '../lib/doodleSoundFx.ts';
 import { DoodleBuddy } from './DoodleBuddy.tsx';
 import { NvrSvgRenderer } from './NvrSvgRenderer.tsx';
 
@@ -23,6 +24,7 @@ interface TutorLessonViewProps {
   exampleQuestion: QuestionDTO | null;
   mastery?: SkillMasteryDTO;
   busy?: boolean;
+  soundMuted?: boolean;
   onStartSkillDrill: (skillCode: string) => void;
   onBack: () => void;
 }
@@ -42,6 +44,7 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
   exampleQuestion,
   mastery,
   busy = false,
+  soundMuted = false,
   onStartSkillDrill,
   onBack,
 }) => {
@@ -66,9 +69,21 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
     Boolean(effectiveGuess && exampleQuestion) &&
     effectiveGuess!.trim().toUpperCase() === exampleQuestion!.correctOption.trim().toUpperCase();
 
+  const handleGoToStep = (next: 1 | 2) => {
+    if (next === 2 && step !== 2) {
+      playDoodleSound('swoosh', soundMuted);
+    }
+    setStep(next);
+  };
+
   const handlePickSingle = (code: string) => {
     setTryChoice(code);
     setRevealed(true);
+    if (exampleQuestion) {
+      const isRight =
+        code.trim().toUpperCase() === exampleQuestion.correctOption.trim().toUpperCase();
+      playDoodleSound(isRight ? 'correctChime' : 'gentleNudge', soundMuted);
+    }
   };
 
   const handlePickDual = (group: 'LEFT' | 'RIGHT', code: string) => {
@@ -78,6 +93,14 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
     setDualRight(nextRight);
     if (nextLeft && nextRight) {
       setRevealed(true);
+      if (exampleQuestion) {
+        const combined = `${nextLeft}+${nextRight}`;
+        const isRight =
+          combined.trim().toUpperCase() === exampleQuestion.correctOption.trim().toUpperCase();
+        playDoodleSound(isRight ? 'correctChime' : 'gentleNudge', soundMuted);
+      }
+    } else {
+      playDoodleSound('pencilTap', soundMuted);
     }
   };
 
@@ -111,7 +134,7 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
         <div className="flex items-center gap-1 p-1 rounded-xl bg-white border-2 border-[#1E293B]">
           <button
             type="button"
-            onClick={() => setStep(1)}
+            onClick={() => handleGoToStep(1)}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
               step === 1
                 ? 'bg-[#FEF9C3] text-slate-900 border border-[#1E293B]'
@@ -122,7 +145,7 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setStep(2)}
+            onClick={() => handleGoToStep(2)}
             disabled={!exampleQuestion}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 ${
               step === 2
@@ -229,7 +252,7 @@ export const TutorLessonView: React.FC<TutorLessonViewProps> = ({
             {exampleQuestion ? (
               <button
                 type="button"
-                onClick={() => setStep(2)}
+                onClick={() => handleGoToStep(2)}
                 className="sketch-btn-primary inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold cursor-pointer"
               >
                 <span>Try a Worked Example</span>

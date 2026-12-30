@@ -17,7 +17,6 @@ import {
   Trash2,
   Undo2,
   Volume2,
-  VolumeX,
   X,
   XCircle,
 } from 'lucide-react';
@@ -30,6 +29,7 @@ import {
   type QuestionLocalStateSnapshot,
 } from '../lib/offlineCache.ts';
 import { SEASONS } from '../data/codexCatalog.ts';
+import { playDoodleSound } from '../lib/doodleSoundFx.ts';
 import { AnalogueWallClock } from './AnalogueWallClock.tsx';
 import { DoodleBuddy, GoofyFishIcon } from './DoodleBuddy.tsx';
 import { MarginScratchpad, type InkStroke } from './MarginScratchpad.tsx';
@@ -55,6 +55,7 @@ interface FocusArenaProps {
   questions: QuestionDTO[];
   initialSnapshot?: CachedSession | null;
   arcadeEnabled?: boolean;
+  soundMuted?: boolean;
   overrideDurationSeconds?: number;
   skipClockCalibration?: boolean;
   embeddedSectionLabel?: string;
@@ -85,6 +86,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
   questions,
   initialSnapshot,
   arcadeEnabled = true,
+  soundMuted = false,
   overrideDurationSeconds,
   skipClockCalibration = false,
   embeddedSectionLabel,
@@ -102,6 +104,8 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
     [activeSeason],
   );
   const isExamMode = mode === 'AIRLOCK_RAID';
+  // Keep active timed exams silent for study clicks/chimes so real Warwickshire exam-hall focus is preserved
+  const studySfxMuted = soundMuted || isExamMode;
   const isTimedMode = isExamMode || (mode !== 'GLITCH_FORGE' && seasonConfig.timedDefault);
   const hideTopicHeaders = seasonConfig.hideTopicHeaders && mode !== 'GLITCH_FORGE';
   const placeholderRuleActive = isTimedMode && seasonConfig.placeholderRuleActive;
@@ -154,7 +158,6 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
   const [activeXray, setActiveXray] = useState<NvrFeature | null>(null);
   const [coachOpen, setCoachOpen] = useState(false);
 
-  const [audioMuted, setAudioMuted] = useState(false);
   const [audioStatus, setAudioStatus] = useState<string | null>(null);
   const fiveMinWarnedRef = useRef(false);
   const timeUpAnnouncedRef = useRef(false);
@@ -203,6 +206,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
   const currentState = currentQuestion ? states[currentQuestion.id] : undefined;
   const allSubmitted = questions.every((q) => states[q.id]?.submitted);
   const [tokenAwardedNow, setTokenAwardedNow] = useState(false);
+  const celebrationPlayedRef = useRef(false);
 
   // Award 1 Goofy Arcade Game Token once all questions in the set are marked (standalone sessions only)
   useEffect(() => {
@@ -210,6 +214,14 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
     if (onSessionCompleted) {
       const awarded = onSessionCompleted(sessionId);
       if (awarded) setTokenAwardedNow(true);
+    }
+    if (!celebrationPlayedRef.current) {
+      celebrationPlayedRef.current = true;
+      const delayMs = isExamMode ? 80 : 240;
+      const timerId = window.setTimeout(() => {
+        playDoodleSound('tokenChime', soundMuted);
+      }, delayMs);
+      return () => window.clearTimeout(timerId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allSubmitted, sessionId, embeddedSectionLabel]);
@@ -272,7 +284,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
   }, [fullSheetOpen, clockZoomOpen, clockCalibrated, onFinishSession]);
 
   const playInvigilatorVoice = async (clipKey: string, scriptText: string) => {
-    if (audioMuted) return;
+    if (soundMuted) return;
     setAudioStatus(scriptText);
     try {
       const res = await authFetch('/api/airlock/tts', {
@@ -442,6 +454,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
       ? currentState.eliminatedOptions.filter((c) => c !== code)
       : [...currentState.eliminatedOptions, code];
     updateCurrentState({ eliminatedOptions: next });
+    playDoodleSound('rubOut', studySfxMuted);
   };
 
   /**
@@ -474,6 +487,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
           selectedOption: nextLeft && nextRight ? `${nextLeft}+${nextRight}` : null,
           cleanErasesCount: currentState.cleanErasesCount + 1,
         });
+        playDoodleSound('rubOut', studySfxMuted);
         setOmrEraserActive(false);
         setPendingSwitch(null);
         return;
@@ -496,6 +510,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
         selectedOption: nextLeft && nextRight ? `${nextLeft}+${nextRight}` : null,
         eliminatedOptions: currentState.eliminatedOptions.filter((c) => c !== code),
       });
+      playDoodleSound('pencilTap', studySfxMuted);
       setPendingSwitch(null);
       return;
     }
@@ -506,6 +521,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
         selectedOption: null,
         cleanErasesCount: currentState.cleanErasesCount + 1,
       });
+      playDoodleSound('rubOut', studySfxMuted);
       setOmrEraserActive(false);
       setPendingSwitch(null);
       return;
@@ -524,6 +540,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
       selectedOption: code,
       eliminatedOptions: currentState.eliminatedOptions.filter((c) => c !== code),
     });
+    playDoodleSound('pencilTap', studySfxMuted);
     setPendingSwitch(null);
   };
 
@@ -548,6 +565,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
         eliminatedOptions: currentState.eliminatedOptions.filter((c) => c !== code),
       });
     }
+    playDoodleSound('pencilTap', studySfxMuted);
     setPendingSwitch(null);
     setOmrEraserActive(false);
   };
@@ -564,6 +582,7 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
       dualRight: null,
       cleanErasesCount: currentState.cleanErasesCount + 1,
     });
+    playDoodleSound('rubOut', studySfxMuted);
     setPendingSwitch(null);
     setOmrEraserActive(false);
   };
@@ -620,6 +639,16 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
         },
       }));
 
+      if (!isExamMode) {
+        if (data.codexNewlyUnlocked || data.shardEvent === 'RETIRED') {
+          playDoodleSound('skillUnlock', soundMuted);
+        } else if (data.isCorrect) {
+          playDoodleSound('correctChime', soundMuted);
+        } else {
+          playDoodleSound('gentleNudge', soundMuted);
+        }
+      }
+
       if (data.tiltTriggered) {
         setTiltPauseSeconds(10);
       }
@@ -639,6 +668,9 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
           codexNewlyUnlocked: false,
         },
       }));
+      if (!isExamMode) {
+        playDoodleSound(localCorrect ? 'correctChime' : 'gentleNudge', soundMuted);
+      }
     }
   };
 
@@ -922,22 +954,6 @@ export const FocusArena: React.FC<FocusArenaProps> = ({
               <span>Rough Notes</span>
             </button>
           </div>
-
-          {isExamMode && (
-            <button
-              type="button"
-              onClick={() => setAudioMuted((m) => !m)}
-              className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
-              title={audioMuted ? 'Turn voice on' : 'Mute voice'}
-              aria-label="Toggle exam voice"
-            >
-              {audioMuted ? (
-                <VolumeX className="w-4 h-4" />
-              ) : (
-                <Volume2 className="w-4 h-4 text-[#0284C7]" />
-              )}
-            </button>
-          )}
 
           <button
             type="button"

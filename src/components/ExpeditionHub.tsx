@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpen,
   Clock,
+  Compass,
   Gamepad2,
   GraduationCap,
   RotateCcw,
@@ -42,6 +43,7 @@ interface ExpeditionHubProps {
   onOpenCodex: () => void;
   onOpenForge: () => void;
   onOpenArcade: () => void;
+  onStartTour?: () => void;
   busy?: boolean;
 }
 
@@ -75,6 +77,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
   onOpenCodex,
   onOpenForge,
   onOpenArcade,
+  onStartTour,
   busy = false,
 }) => {
   const [timedModalOpen, setTimedModalOpen] = useState(false);
@@ -173,15 +176,27 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
           <div className="lg:col-span-7 p-7 sm:p-9 lg:p-10 flex flex-col justify-between space-y-7">
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span className="font-bold text-slate-900">{profile.callsign}</span>
-                <span aria-hidden="true">·</span>
-                <span>Stage {seasonMeta.season}: {seasonMeta.name}</span>
-                {profile.restedBonusActive && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-amber-800 font-semibold">Bonus points active</span>
-                  </>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-900">{profile.callsign}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Stage {seasonMeta.season}: {seasonMeta.name}</span>
+                  {profile.restedBonusActive && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-amber-800 font-semibold">Bonus points active</span>
+                    </>
+                  )}
+                </div>
+                {onStartTour && (
+                  <button
+                    type="button"
+                    onClick={onStartTour}
+                    className="inline-flex items-center gap-1.5 font-semibold text-[#0284C7] hover:text-[#0369A1] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    <Compass className="w-3.5 h-3.5 shrink-0" />
+                    <span>Quick Tour</span>
+                  </button>
                 )}
               </div>
 
@@ -207,7 +222,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
             </div>
 
             {/* Primary CTA + Secondary Timed Mode */}
-            <div className="flex flex-wrap items-center gap-3.5">
+            <div data-tour="hero-actions" className="flex flex-wrap items-center gap-3.5">
               <button
                 type="button"
                 disabled={busy}
@@ -262,7 +277,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
         </div>
 
         {/* 3-Step Routine: 1. Learn -> 2. Practice -> 3. Exam Check / Reward */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div data-tour="study-plan" className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Step 1: Guided Tutor Lesson */}
           <div className="rounded-xl border-2 border-[#1E293B] bg-[#E0F2FE] p-5 flex flex-col justify-between gap-4">
             <div className="space-y-2">
@@ -343,7 +358,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
         </div>
 
         {/* Clean Unboxed Official Warwickshire 50/25/25 Progress Strip */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-4 border-t border-slate-200">
+        <div data-tour="readiness-bars" className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-4 border-t border-slate-200">
           {[
             {
               label: 'English & Verbal',
@@ -393,7 +408,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
       </section>
 
       {/* Quick Study Tools + Goofy Arcade Reward Card */}
-      <section className={`grid grid-cols-1 gap-6 ${arcadeEnabled ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+      <section data-tour="study-tools" className={`grid grid-cols-1 gap-6 ${arcadeEnabled ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
         <button
           type="button"
           onClick={onOpenForge}
@@ -481,7 +496,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div data-tour="subject-cards" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {GUILDS.map((guild) => {
             const xp = xpByDomain[guild.domain];
             const lvl = levelFromXp(xp);

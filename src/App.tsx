@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { ArrowLeft, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, RefreshCw, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
 import {
   clearCachedSession,
@@ -17,6 +17,12 @@ import {
   updateArcadePreferences,
   type ArcadeState,
 } from './lib/arcadeStore.ts';
+import { playDoodleSound, unlockAudioContext } from './lib/doodleSoundFx.ts';
+import {
+  destroyActiveTour,
+  hasCompletedGettingStartedTour,
+  launchGettingStartedTour,
+} from './lib/gettingStartedTour.ts';
 import {
   WorkspaceShell,
   type ParentTab,
@@ -94,6 +100,7 @@ export default function App() {
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [parentToken, setParentToken] = useState<string | null>(null);
   const [arcadeState, setArcadeState] = useState<ArcadeState>(() => loadArcadeState('default'));
+  const pendingTourRef = useRef(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
@@ -141,7 +148,13 @@ export default function App() {
 
       // Award a daily goal bonus token once per day when today's goal is reached
       if (user && nextHub.profile.dailyActiveSeconds >= nextHub.profile.dailyCapSeconds) {
-        setArcadeState((prev) => awardDailyGoalBonusToken(user.uid, prev).next);
+        setArcadeState((prev) => {
+          const result = awardDailyGoalBonusToken(user.uid, prev);
+          if (result.awarded) {
+            playDoodleSound('tokenChime', prev.soundMuted);
+          }
+          return result.next;
+        });
       }
 
       const cached = await readCachedSession();
@@ -166,6 +179,62 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // Auto-launch the Driver.js Getting Started Guide once for first-time learners on Home,
+  // or immediately when triggered from another screen via the sidebar.
+  useEffect(() => {
+    if (!user || view !== 'HUB') {
+      destroyActiveTour();
+      return;
+    }
+    if (!hubData) return;
+
+    if (pendingTourRef.current) {
+      pendingTourRef.current = false;
+      const timerId = window.setTimeout(() => {
+        launchGettingStartedTour({
+          uid: user.uid,
+          arcadeEnabled: arcadeState.arcadeEnabled,
+          soundMuted: arcadeState.soundMuted,
+        });
+      }, 180);
+      return () => window.clearTimeout(timerId);
+    }
+
+    if (!hasCompletedGettingStartedTour(user.uid)) {
+      const timerId = window.setTimeout(() => {
+        launchGettingStartedTour({
+          uid: user.uid,
+          arcadeEnabled: arcadeState.arcadeEnabled,
+          soundMuted: arcadeState.soundMuted,
+        });
+      }, 550);
+      return () => window.clearTimeout(timerId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, view, hubData]);
+
+  useEffect(() => {
+    return () => {
+      destroyActiveTour();
+    };
+  }, []);
+
+  const handleStartGettingStartedTour = () => {
+    if (!user || !hubData) return;
+    if (view !== 'HUB') {
+      pendingTourRef.current = true;
+      navigateView('HUB');
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      launchGettingStartedTour({
+        uid: user.uid,
+        arcadeEnabled: arcadeState.arcadeEnabled,
+        soundMuted: arcadeState.soundMuted,
+      });
+    });
+  };
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
@@ -339,8 +408,13 @@ export default function App() {
 
   const handleToggleArcadeMute = () => {
     if (!user) return;
+    const nextMuted = !arcadeState.soundMuted;
+    if (!nextMuted) {
+      unlockAudioContext();
+      playDoodleSound('pencilTap', false);
+    }
     setArcadeState((prev) =>
-      updateArcadePreferences(user.uid, prev, { soundMuted: !prev.soundMuted }),
+      updateArcadePreferences(user.uid, prev, { soundMuted: nextMuted }),
     );
   };
 
@@ -454,6 +528,25 @@ export default function App() {
                       : 'Practice / Daily Set'
                   : `Parent / ${PARENT_TAB_TITLES[parentTab]}`;
 
+  const studentSoundToggle = (
+    <button
+      type="button"
+      data-tour="sound-toggle"
+      onClick={handleToggleArcadeMute}
+      aria-pressed={!arcadeState.soundMuted}
+      aria-label={arcadeState.soundMuted ? 'Unmute study and game sounds' : 'Mute study and game sounds'}
+      title={arcadeState.soundMuted ? 'Sound muted — tap to turn on' : 'Gentle study sounds on — tap to mute'}
+      className="sketch-btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl px-3 min-h-[40px] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+    >
+      {arcadeState.soundMuted ? (
+        <VolumeX className="w-4 h-4 text-slate-500 shrink-0" />
+      ) : (
+        <Volume2 className="w-4 h-4 text-[#0284C7] shrink-0" />
+      )}
+      <span className="hidden sm:inline">{arcadeState.soundMuted ? 'Muted' : 'Sound On'}</span>
+    </button>
+  );
+
   const topBarRight =
     view === 'PARENT' ? (
       <button
@@ -465,53 +558,64 @@ export default function App() {
         <span>Refresh</span>
       </button>
     ) : view === 'ARENA' ? (
-      <button
-        type="button"
-        onClick={async () => {
-          await clearCachedSession();
-          setArenaSession(null);
-          navigateView('HUB');
-          loadHub();
-        }}
-        className="sketch-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        <span>End Session</span>
-      </button>
-    ) : view === 'PAPER' ? (
-      <button
-        type="button"
-        onClick={() => {
-          setActivePaper(null);
-          navigateView('HUB');
-          loadHub();
-        }}
-        className="sketch-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        <span>Leave Paper</span>
-      </button>
-    ) : hubData ? (
-      <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-slate-700 whitespace-nowrap">
-        <span>{hubData.profile.streakDays}-day streak</span>
-        {arcadeState.arcadeEnabled && (
-          <>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <button
-              type="button"
-              onClick={() => navigateView('ARCADE')}
-              className="inline-flex items-center gap-1.5 font-semibold text-amber-900 hover:text-[#0284C7] cursor-pointer"
-              title="Open Goofy Arcade"
-            >
-              <GoofyFishIcon size={18} />
-              <span>
-                {arcadeState.tokens} token{arcadeState.tokens === 1 ? '' : 's'}
-              </span>
-            </button>
-          </>
-        )}
+      <div className="flex items-center gap-2">
+        {studentSoundToggle}
+        <button
+          type="button"
+          onClick={async () => {
+            await clearCachedSession();
+            setArenaSession(null);
+            navigateView('HUB');
+            loadHub();
+          }}
+          className="sketch-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 min-h-[40px] text-xs font-semibold cursor-pointer whitespace-nowrap"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>End Session</span>
+        </button>
       </div>
-    ) : null;
+    ) : view === 'PAPER' ? (
+      <div className="flex items-center gap-2">
+        {studentSoundToggle}
+        <button
+          type="button"
+          onClick={() => {
+            setActivePaper(null);
+            navigateView('HUB');
+            loadHub();
+          }}
+          className="sketch-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 min-h-[40px] text-xs font-semibold cursor-pointer whitespace-nowrap"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Leave Paper</span>
+        </button>
+      </div>
+    ) : (
+      <div className="flex items-center gap-2.5 sm:gap-3 whitespace-nowrap">
+        {hubData && (
+          <div className="flex items-center gap-2.5 sm:gap-3 text-xs font-mono tabular-nums text-slate-700">
+            <span className="hidden md:inline">{hubData.profile.streakDays}-day streak</span>
+            {arcadeState.arcadeEnabled && (
+              <>
+                <span aria-hidden="true" className="hidden md:inline text-slate-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => navigateView('ARCADE')}
+                  className="inline-flex items-center gap-1.5 font-semibold text-amber-900 hover:text-[#0284C7] cursor-pointer min-h-[40px]"
+                  title="Open Goofy Arcade"
+                >
+                  <GoofyFishIcon size={18} />
+                  <span>
+                    {arcadeState.tokens} token{arcadeState.tokens === 1 ? '' : 's'}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {studentSoundToggle}
+      </div>
+    );
 
   return (
     <>
@@ -538,6 +642,7 @@ export default function App() {
         onOpenParentGate={handleOpenParent}
         onLockParent={handleLockParent}
         onStartPractice={handleStartOrResumePractice}
+        onStartTour={hubData ? handleStartGettingStartedTour : undefined}
         onSignOut={() => logOut()}
         breadcrumb={breadcrumb}
         topBarRight={topBarRight}
@@ -566,6 +671,7 @@ export default function App() {
             questions={arenaSession.questions}
             initialSnapshot={arenaSession.initialSnapshot}
             arcadeEnabled={arcadeState.arcadeEnabled}
+            soundMuted={arcadeState.soundMuted}
             onSessionCompleted={handleSessionCompleted}
             onOpenArcade={() => {
               setArenaSession(null);
@@ -586,6 +692,7 @@ export default function App() {
             exampleQuestion={activeLesson.exampleQuestion}
             mastery={hubData?.skillMastery.find((m) => m.skillCode === activeLesson.skill.code)}
             busy={launchingQuest}
+            soundMuted={arcadeState.soundMuted}
             onStartSkillDrill={(skillCode) => {
               const exId = activeLesson.exampleQuestion?.id;
               setActiveLesson(null);
@@ -608,6 +715,7 @@ export default function App() {
             paper={activePaper}
             activeSeason={hubData?.profile.activeSeason ?? 2}
             arcadeEnabled={arcadeState.arcadeEnabled}
+            soundMuted={arcadeState.soundMuted}
             onPaperCompleted={handlePaperCompleted}
             onOpenTutorLesson={(skillCode) => {
               setActivePaper(null);
@@ -715,6 +823,7 @@ export default function App() {
                 onOpenCodex={() => navigateView('CODEX')}
                 onOpenForge={() => navigateView('FORGE')}
                 onOpenArcade={() => navigateView('ARCADE')}
+                onStartTour={handleStartGettingStartedTour}
               />
             )}
 

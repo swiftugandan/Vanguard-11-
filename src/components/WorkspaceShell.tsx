@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarCheck,
   Clock,
+  Compass,
   Gamepad2,
   Home,
   LayoutDashboard,
@@ -48,6 +49,7 @@ interface WorkspaceShellProps {
   onOpenParentGate: () => void;
   onLockParent: () => void;
   onStartPractice: () => void;
+  onStartTour?: () => void;
   onSignOut: () => void;
   breadcrumb: string;
   topBarRight?: React.ReactNode;
@@ -71,6 +73,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   onOpenParentGate,
   onLockParent,
   onStartPractice,
+  onStartTour,
   onSignOut,
   breadcrumb,
   topBarRight,
@@ -269,6 +272,23 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     {arcadeTokens}
                   </span>
                 )}
+              </button>
+            )}
+
+            {onStartTour && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onStartTour();
+                }}
+                title="Getting Started Guide"
+                className={navBtnClass(false)}
+              >
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  <Compass className="w-4 h-4 shrink-0 text-[#0284C7]" />
+                  {!rail && <span className="truncate">Getting Started</span>}
+                </span>
               </button>
             )}
           </div>

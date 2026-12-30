@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { DomainCode, WarwickshirePaperDTO } from '../types/vanguard.ts';
+import { playDoodleSound } from '../lib/doodleSoundFx.ts';
 import { DoodleBuddy, GoofyFishIcon } from './DoodleBuddy.tsx';
 import { FocusArena, type SectionSubmitSummary } from './FocusArena.tsx';
 import { NvrSvgRenderer } from './NvrSvgRenderer.tsx';
@@ -19,6 +20,7 @@ interface WarwickshirePaperSimulatorProps {
   paper: WarwickshirePaperDTO;
   activeSeason: number;
   arcadeEnabled: boolean;
+  soundMuted?: boolean;
   onPaperCompleted: (paperId: string) => boolean;
   onOpenTutorLesson: (skillCode: string) => void;
   onOpenArcade: () => void;
@@ -40,6 +42,7 @@ export const WarwickshirePaperSimulator: React.FC<WarwickshirePaperSimulatorProp
   paper,
   activeSeason,
   arcadeEnabled,
+  soundMuted = false,
   onPaperCompleted,
   onOpenTutorLesson,
   onOpenArcade,
@@ -57,6 +60,7 @@ export const WarwickshirePaperSimulator: React.FC<WarwickshirePaperSimulatorProp
     if (phase !== 'REPORT') return;
     const awarded = onPaperCompleted(paper.paperId);
     if (awarded) setBonusAwarded(true);
+    playDoodleSound('tokenChime', soundMuted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, paper.paperId]);
 
@@ -360,7 +364,10 @@ export const WarwickshirePaperSimulator: React.FC<WarwickshirePaperSimulatorProp
             ) : (
               <button
                 type="button"
-                onClick={() => setShowExampleAnswer(true)}
+                onClick={() => {
+                  setShowExampleAnswer(true);
+                  playDoodleSound('pencilTap', soundMuted);
+                }}
                 className="sketch-btn-secondary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
               >
                 Show Example Answer
@@ -414,6 +421,7 @@ export const WarwickshirePaperSimulator: React.FC<WarwickshirePaperSimulatorProp
           activeSeason={activeSeason}
           questions={currentSection.questions}
           arcadeEnabled={arcadeEnabled}
+          soundMuted={soundMuted}
           overrideDurationSeconds={currentSection.durationSeconds}
           skipClockCalibration
           embeddedSectionLabel={currentSection.title}
