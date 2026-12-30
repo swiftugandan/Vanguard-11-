@@ -247,23 +247,71 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm;
+    margin: 11mm 12mm;
   }
 
+  html,
   body,
   .student-sketchbook-bg {
     background: #ffffff !important;
     background-image: none !important;
-    color: #111827 !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  /* Critical: flex ancestors suppress break-before: page in Chrome/Safari/Firefox */
+  .print-shell-root,
+  .print-shell-main,
+  .print-shell-content {
+    display: block !important;
+    min-height: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  main,
+  main > div {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-sheet-wrapper {
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  .print-sheet-card {
+    box-shadow: none !important;
+  }
+
+  /* Self-contained single A4 sheet (Cover Page & Dedicated STOP Pages).
+     256mm sits safely inside the 275mm A4 printable height (297mm - 22mm margins)
+     with a 19mm anti-overflow buffer so it never kicks a blank trailing page. */
+  .print-a4-single-page {
+    box-sizing: border-box !important;
+    min-height: 256mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .sketch-card,
   .sketch-card-paper,
   .sketch-card-interactive {
     box-shadow: none !important;
-    border: 1px solid #CBD5E1 !important;
+    border: 1px solid #cbd5e1 !important;
   }
 
   .no-print {
@@ -275,13 +323,37 @@
   }
 
   .print-page-break {
-    break-before: page;
-    page-break-before: always;
+    break-before: page !important;
+    page-break-before: always !important;
   }
 
   .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-keep-with-next {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  .print-markscheme-table thead {
+    display: table-header-group;
+  }
+
+  .print-markscheme-table tr {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  html[data-print-mode="answer-sheet-only"] .print-part-booklet,
+  html[data-print-mode="answer-sheet-only"] .print-part-markscheme {
+    display: none !important;
+  }
+
+  html[data-print-mode="answer-sheet-only"] .print-part-omr {
+    break-before: auto !important;
+    page-break-before: auto !important;
   }
 }
 

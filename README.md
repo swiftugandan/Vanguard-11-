@@ -26,7 +26,7 @@ Vanguard 11+ models the official Warwickshire / West Midlands GL Assessment weig
 - **Walk Me Through It**: Step-by-step Socratic coaching and visual Shape Clues highlighting after checking an answer.
 - **Fix-It List (Spaced Repetition)**: Missed questions automatically enter an FSRS-scheduled retry deck for double points until mastered.
 - **Skill Guide**: Searchable 48-skill reference library with quick shortcuts and 1-click Tutor Lessons.
-- **Goofy Arcade Rewards**: Completing practice sets (`+1 Token`), 4-Section Papers (`+2 Tokens`), or Today's Daily Goal awards Game Tokens for three 60fps doodle mini-games (*Pencil Vault*, *Fish Flop Catch*, *Paper Plane Fling*). Parents can toggle the Arcade on or off anytime.
+- **Goofy Arcade Rewards**: Completing practice sets (`+1 Token`), 4-Section Papers (`+2 Tokens`), or Today's Daily Goal awards Game Tokens for six 60fps doodle mini-games — three classic reflex games (*Doodle Bubble Pop*, *Fish Flop Catch*, *Paper Plane Fling*) plus three light 11+ brain-boost games (*Eraser Bounce Climb*, *Ink Splat Whack-a-Crab*, *Flappy Goofy Fish*). Parents can toggle the Arcade on or off anytime.
 - **Gentle Study Sound Effects**: Zero-dependency synthesized Web Audio cues (soft pencil tap, rub-out brush, warm major-third chime, encouraging gentle nudge, unlock sparkle, and reward fanfare) with one unified top-bar mute switch and **automatic silence during active timed exam sections**.
 
 ### Clean Parent View (PIN-Protected)

@@ -450,7 +450,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
   return (
     <div
-      className={`min-h-screen text-slate-900 flex ${
+      className={`print-shell-root min-h-screen text-slate-900 flex ${
         isStudentMode ? 'student-sketchbook-bg' : 'bg-[#F7F8FA]'
       }`}
     >
@@ -481,7 +481,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       )}
 
       {/* Unified Main Viewport */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="print-shell-main flex-1 min-w-0 flex flex-col">
         {/* Contextual Top Bar */}
         <header
           className={`no-print sticky top-0 z-30 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 ${
@@ -506,7 +506,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </header>
 
         {/* Active Page Canvas */}
-        <main className="flex-1 min-w-0">{children}</main>
+        <main className="print-shell-content flex-1 min-w-0">{children}</main>
       </div>
     </div>
   );

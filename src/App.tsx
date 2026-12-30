@@ -780,17 +780,28 @@ export default function App() {
         breadcrumb={breadcrumb}
         topBarRight={topBarRight}
       >
-        {hubError && view !== 'PARENT' && (
-          <div className="mx-auto max-w-[1120px] px-6 pt-6">
+        {hubError && (
+          <div className="no-print mx-auto max-w-[1120px] px-6 pt-6">
             <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 text-xs text-red-700 flex items-center justify-between gap-4">
               <span>{hubError}</span>
-              <button
-                type="button"
-                onClick={loadHub}
-                className="font-semibold text-red-900 hover:underline cursor-pointer shrink-0"
-              >
-                Try again
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setHubError(null)}
+                  className="font-medium text-red-800 hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+                {view !== 'PARENT' && (
+                  <button
+                    type="button"
+                    onClick={loadHub}
+                    className="font-semibold text-red-900 hover:underline cursor-pointer"
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

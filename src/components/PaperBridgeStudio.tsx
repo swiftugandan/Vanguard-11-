@@ -1,27 +1,41 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Download,
+  FileCheck2,
   FileText,
   Printer,
+  RefreshCw,
   Scissors,
   Shuffle,
+  Target,
   Upload,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
-import { NvrSvgRenderer } from './NvrSvgRenderer.tsx';
+import {
+  buildPrintableMockPaper,
+  type MasteryNodeBrief,
+  type PrintPackType,
+} from '../lib/mockPaperBuilder.ts';
+import { downloadStandalonePrintableHtml } from '../lib/printableHtmlExport.ts';
+import { PrintableMockSheet } from './PrintableMockSheet.tsx';
 import type { OmrScanDTO, QuestionDTO } from '../types/vanguard.ts';
 
 interface PaperBridgeStudioProps {
   parentToken: string;
+  candidateName?: string;
   allQuestions: QuestionDTO[];
+  questionsError?: string | null;
+  onReloadQuestions?: () => void;
+  masteryNodes?: MasteryNodeBrief[];
+  activeForgeQuestionIds?: string[];
   scanHistory: OmrScanDTO[];
   onScanSaved: () => void;
   onParentSessionExpired?: () => void;
 }
-
-type PrintPackType = 'MINI_12' | 'FULL_20' | 'TACTILE_3D_NETS';
 
 const SCAN_ROW_STATUS: Record<
   'CORRECT' | 'WRONG' | 'BLANK' | 'DOUBLE_MARK' | 'FAINT',
@@ -81,41 +95,56 @@ async function compressImageToJpegBase64(
   });
 }
 
-const FiducialSquare: React.FC<{ pattern: number[] }> = ({ pattern }) => (
-  <svg width="36" height="36" viewBox="0 0 6 6" className="shrink-0">
-    <rect x="0" y="0" width="6" height="6" fill="#0F172A" />
-    {pattern.map((bit, idx) => {
-      const r = Math.floor(idx / 4) + 1;
-      const c = (idx % 4) + 1;
-      return <rect key={idx} x={c} y={r} width="1" height="1" fill={bit ? '#FFFFFF' : '#0F172A'} />;
-    })}
-  </svg>
-);
-
-function pickRotated<T>(items: T[], count: number, setIndex: number): T[] {
-  if (items.length === 0) return [];
-  const take = Math.min(count, items.length);
-  const start = (setIndex * take) % items.length;
-  const out: T[] = [];
-  for (let i = 0; i < take; i++) {
-    out.push(items[(start + i) % items.length]);
-  }
-  return out;
+function getDefaultUkDateLabel(): string {
+  return new Date().toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
   parentToken,
+  candidateName = '',
   allQuestions,
+  questionsError = null,
+  onReloadQuestions,
+  masteryNodes = [],
+  activeForgeQuestionIds = [],
   scanHistory,
   onScanSaved,
   onParentSessionExpired,
 }) => {
-  const [packType, setPackType] = useState<PrintPackType>('MINI_12');
+  const [packType, setPackType] = useState<PrintPackType>('STANDARD_24');
   const [packSetIndex, setPackSetIndex] = useState(0);
+
+  // Printable stationery customisation
+  const [candidateField, setCandidateField] = useState(candidateName);
+  const [examDateField, setExamDateField] = useState(getDefaultUkDateLabel);
+  const [includeBooklet, setIncludeBooklet] = useState(true);
+  const [includeStopPages, setIncludeStopPages] = useState(true);
+  const [includeAnswerSheet, setIncludeAnswerSheet] = useState(true);
+  const [includeMarkScheme, setIncludeMarkScheme] = useState(false);
+
+  // Print feedback & DOM ref for standalone HTML export
+  const printContainerRef = useRef<HTMLDivElement | null>(null);
+  const [printNotice, setPrintNotice] = useState<{
+    message: string;
+    answerSheetOnly?: boolean;
+  } | null>(null);
+  const [setNotice, setSetNotice] = useState<string | null>(null);
+
+  // Photo-mark state
   const [uploading, setUploading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [selectedScanId, setSelectedScanId] = useState<number | null>(scanHistory[0]?.id ?? null);
   const [justUploadedScan, setJustUploadedScan] = useState<OmrScanDTO | null>(null);
+
+  useEffect(() => {
+    if (candidateName && !candidateField) {
+      setCandidateField(candidateName);
+    }
+  }, [candidateName, candidateField]);
 
   useEffect(() => {
     if (scanHistory.length > 0 && selectedScanId === null) {
@@ -123,42 +152,132 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
     }
   }, [scanHistory, selectedScanId]);
 
+  useEffect(() => {
+    const clearPrintMode = () => {
+      delete document.documentElement.dataset.printMode;
+    };
+    window.addEventListener('afterprint', clearPrintMode);
+    return () => {
+      window.removeEventListener('afterprint', clearPrintMode);
+      clearPrintMode();
+    };
+  }, []);
+
   const activeScan =
     scanHistory.find((s) => s.id === selectedScanId) ?? justUploadedScan ?? scanHistory[0] ?? null;
 
-  const selectedPackQuestions = useMemo(() => {
-    const eng = allQuestions.filter((q) => q.domain === 'ENGLISH');
-    const vr = allQuestions.filter((q) => q.domain === 'VR');
-    const math = allQuestions.filter((q) => q.domain === 'MATHS');
-    const nvr = allQuestions.filter((q) => q.domain === 'NVR_SPATIAL');
+  const builtPaper = useMemo(() => {
+    if (packType === 'TACTILE_3D_NETS') return null;
+    if (allQuestions.length === 0) return null;
+    return buildPrintableMockPaper({
+      packType,
+      allQuestions,
+      setIndex: packSetIndex,
+      masteryNodes,
+      activeForgeQuestionIds,
+    });
+  }, [packType, allQuestions, packSetIndex, masteryNodes, activeForgeQuestionIds]);
 
-    if (packType === 'MINI_12') {
-      return [
-        ...pickRotated(eng, 3, packSetIndex),
-        ...pickRotated(vr, 3, packSetIndex),
-        ...pickRotated(math, 3, packSetIndex),
-        ...pickRotated(nvr, 3, packSetIndex),
-      ];
+  const checkedCount =
+    (includeBooklet ? 1 : 0) + (includeAnswerSheet ? 1 : 0) + (includeMarkScheme ? 1 : 0);
+
+  const togglePacketPart = (part: 'booklet' | 'answerSheet' | 'markScheme') => {
+    const nextBooklet = part === 'booklet' ? !includeBooklet : includeBooklet;
+    const nextSheet = part === 'answerSheet' ? !includeAnswerSheet : includeAnswerSheet;
+    const nextKey = part === 'markScheme' ? !includeMarkScheme : includeMarkScheme;
+    if (!nextBooklet && !nextSheet && !nextKey) return;
+    setIncludeBooklet(nextBooklet);
+    setIncludeAnswerSheet(nextSheet);
+    setIncludeMarkScheme(nextKey);
+  };
+
+  const scrollToPreviewPart = (elementId: string) => {
+    const target = document.getElementById(elementId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    return [
-      ...pickRotated(eng, 5, packSetIndex),
-      ...pickRotated(vr, 5, packSetIndex),
-      ...pickRotated(math, 5, packSetIndex),
-      ...pickRotated(nvr, 5, packSetIndex),
-    ];
-  }, [allQuestions, packType, packSetIndex]);
+  };
 
-  const setLabel = `Set ${packSetIndex + 1}`;
-  const packTitle =
-    packType === 'MINI_12'
-      ? `Warwickshire Mini Paper (12 Questions · ${setLabel})`
-      : packType === 'FULL_20'
-        ? `Warwickshire Practice Paper (20 Questions · ${setLabel})`
-        : '3D Cut-Out Shapes & Folding Sheet';
+  const handleShuffleSet = () => {
+    const nextIdx = packSetIndex + 1;
+    setPackSetIndex(nextIdx);
+    setSetNotice(`Loaded Set ${nextIdx + 1} with fresh passages and questions.`);
+    window.setTimeout(() => setSetNotice(null), 2600);
+  };
+
+  const handleDownloadPrintable = (answerSheetOnly = false) => {
+    if (answerSheetOnly && !includeAnswerSheet) {
+      flushSync(() => setIncludeAnswerSheet(true));
+    }
+    const container = printContainerRef.current;
+    if (!container) return;
+
+    const baseCode = builtPaper ? builtPaper.mockCode : 'WARKS-3D-CUTOUTS';
+    const fileSuffix = answerSheetOnly ? '-AnswerSheet' : '';
+    const title = builtPaper
+      ? answerSheetOnly
+        ? `${builtPaper.title} — OMR Answer Sheet`
+        : builtPaper.title
+      : '3D Cut-Out Shapes & Folding Sheet';
+
+    const ok = downloadStandalonePrintableHtml({
+      sourceElement: container,
+      filename: `${baseCode}${fileSuffix}.html`,
+      documentTitle: title,
+      answerSheetOnly,
+    });
+
+    if (ok) {
+      setPrintNotice({
+        message: `Downloaded ${baseCode}${fileSuffix}.html — open it in your browser and click Print / Save as PDF.`,
+        answerSheetOnly,
+      });
+    } else {
+      setPrintNotice({
+        message: 'Could not download the printable file right now. Please try Print / Save PDF.',
+        answerSheetOnly,
+      });
+    }
+  };
+
+  const handlePrintSelected = () => {
+    delete document.documentElement.dataset.printMode;
+    try {
+      window.print();
+    } catch {
+      // Handled by fallback notice below
+    }
+    setPrintNotice({
+      message:
+        'Sent to your browser print dialog. If an embedded preview blocks printing, click Download Printable (.html) to open and print or save as PDF.',
+      answerSheetOnly: false,
+    });
+  };
+
+  const handlePrintAnswerSheetOnly = () => {
+    if (!includeAnswerSheet) {
+      flushSync(() => setIncludeAnswerSheet(true));
+    }
+    document.documentElement.dataset.printMode = 'answer-sheet-only';
+    try {
+      window.print();
+    } catch {
+      // Handled by fallback notice below
+    }
+    // Safety cleanup in case afterprint doesn't fire when blocked by iframe sandbox
+    window.setTimeout(() => {
+      delete document.documentElement.dataset.printMode;
+    }, 600);
+    setPrintNotice({
+      message:
+        'Requested Answer Sheet Only print. If your browser preview blocks printing, use Download Answer Sheet (.html) on the right.',
+      answerSheetOnly: true,
+    });
+  };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !builtPaper) return;
     setUploading(true);
     setScanError(null);
 
@@ -175,12 +294,9 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
         body: JSON.stringify({
           imageBase64: base64,
           mimeType,
-          mockCode:
-            packType === 'FULL_20'
-              ? `MOCK-FULL-20-S${packSetIndex + 1}`
-              : `MOCK-MINI-12-S${packSetIndex + 1}`,
-          mockTitle: packTitle,
-          questionIds: selectedPackQuestions.map((q) => q.id),
+          mockCode: builtPaper.mockCode,
+          mockTitle: builtPaper.title,
+          questionIds: builtPaper.orderedQuestions.map((q) => q.id),
         }),
       });
       if (res.status === 403) {
@@ -208,46 +324,96 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
     }
   };
 
+  const canPrintMock = packType === 'TACTILE_3D_NETS' || Boolean(builtPaper);
+
   return (
-    <div className="space-y-8">
-      {/* Screen-Only Two-Step Controls */}
-      <div className="no-print grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Step 1: Print */}
+    <div className="space-y-8 print:space-y-0">
+      {/* SCREEN-ONLY TWO-STEP PRINT & PHOTO-MARK CONTROLS */}
+      <div className="no-print grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Step 1: Realistic Mock Paper Studio */}
         <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-7 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2 className="font-display text-lg font-semibold text-slate-900">
-                1. Print a Practice Paper
-              </h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Prints a clean question booklet plus a matching horizontal-line answer sheet.
-              </p>
-            </div>
+          <div className="space-y-1">
+            <h2 className="font-display text-lg font-semibold text-slate-900">
+              1. Print a Realistic Warwickshire Mock
+            </h2>
+            <p className="text-xs text-slate-500">
+              Authentic GL-style A4 cover page, timed sections with STOP breaks, and a single-page
+              OMR answer sheet.
+            </p>
+          </div>
+
+          {/* Primary Print & Download Action Row */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={!canPrintMock}
+              onClick={handlePrintSelected}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0284C7] px-4 min-h-[40px] text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>Print / Save PDF</span>
+            </button>
 
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0284C7] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0369A1] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              disabled={!canPrintMock}
+              onClick={() => handleDownloadPrintable(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 min-h-[40px] text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Printer className="w-4 h-4" />
-              <span>Print / Save PDF</span>
+              <Download className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+              <span>Download Printable (.html)</span>
             </button>
+
+            {packType !== 'TACTILE_3D_NETS' && (
+              <button
+                type="button"
+                disabled={!builtPaper}
+                onClick={handlePrintAnswerSheetOnly}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 min-h-[40px] text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <FileCheck2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                <span>Answer Sheet Only</span>
+              </button>
+            )}
           </div>
 
+          {printNotice && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-950">
+              <span className="leading-relaxed flex-1 min-w-[200px]">{printNotice.message}</span>
+              <button
+                type="button"
+                onClick={() => handleDownloadPrintable(Boolean(printNotice.answerSheetOnly))}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-sky-300 px-3 py-1.5 text-xs font-semibold text-[#0284C7] hover:bg-sky-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  {printNotice.answerSheetOnly
+                    ? 'Download Answer Sheet (.html)'
+                    : 'Download Printable (.html)'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Paper Type Segmented Bar + Set Shuffler */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-slate-100 w-fit">
+            <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100">
               {(
                 [
-                  ['MINI_12', 'Mini Paper (12 Qs)'],
-                  ['FULL_20', 'Practice Paper (20 Qs)'],
-                  ['TACTILE_3D_NETS', '3D Cut-Out Shapes'],
+                  ['STANDARD_24', '4-Section Mock (24 Qs)'],
+                  ['FULL_40', 'Full Mock (40 Qs)'],
+                  ['WEAK_SPOT_16', 'Weak-Spot & Fix-It (16 Qs)'],
+                  ['TACTILE_3D_NETS', '3D Cut-Outs'],
                 ] as const
               ).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setPackType(key)}
-                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  onClick={() => {
+                    setPackType(key);
+                    setPrintNotice(null);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                     packType === key
                       ? 'bg-white text-slate-900 shadow-xs font-semibold'
                       : 'text-slate-600 hover:text-slate-900'
@@ -261,29 +427,201 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
             {packType !== 'TACTILE_3D_NETS' && (
               <button
                 type="button"
-                onClick={() => setPackSetIndex((n) => n + 1)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                disabled={!builtPaper}
+                onClick={handleShuffleSet}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Shuffle className="w-3.5 h-3.5 text-[#0284C7]" />
-                <span>New Question Set</span>
+                <span>New Set (Set {packSetIndex + 1})</span>
               </button>
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-[#F7F8FA] p-4 space-y-1.5 text-xs text-slate-600">
-            <div className="font-semibold text-slate-900 flex items-center gap-2">
-              {packType === 'TACTILE_3D_NETS' ? (
-                <Scissors className="w-4 h-4 text-[#0284C7]" />
-              ) : (
-                <FileText className="w-4 h-4 text-[#0284C7]" />
-              )}
-              <span>{packTitle}</span>
+          {setNotice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-900">
+              {setNotice}
             </div>
-            <p className="leading-relaxed">
-              {packType === 'TACTILE_3D_NETS'
-                ? 'Cut out and fold the cube net and hole-punch paper sheet to build 3D shape skills hands-on.'
-                : `Includes ${selectedPackQuestions.length} mixed questions across English, Verbal Puzzles, Maths, and Shapes, followed by a separate answer sheet.`}
-            </p>
+          )}
+
+          {/* Candidate Header Inputs & Printable Parts Selector */}
+          {packType !== 'TACTILE_3D_NETS' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Candidate Name on Cover & Sheet</span>
+                <input
+                  type="text"
+                  value={candidateField}
+                  onChange={(e) => setCandidateField(e.target.value)}
+                  placeholder="Leave blank to write in pencil"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Exam Date</span>
+                <input
+                  type="text"
+                  value={examDateField}
+                  onChange={(e) => setExamDateField(e.target.value)}
+                  placeholder="e.g. Saturday 14 Nov"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400"
+                />
+              </label>
+            </div>
+          )}
+
+          {packType !== 'TACTILE_3D_NETS' && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-4 text-xs text-slate-700">
+              <span className="font-semibold text-slate-900">Include in print:</span>
+              <label
+                title={
+                  includeBooklet && checkedCount === 1
+                    ? 'Keep at least one part selected to print'
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 select-none ${
+                  includeBooklet && checkedCount === 1 ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeBooklet}
+                  disabled={includeBooklet && checkedCount === 1}
+                  onChange={() => togglePacketPart('booklet')}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                />
+                <span>Question Booklet</span>
+              </label>
+              <label
+                title={
+                  includeAnswerSheet && checkedCount === 1
+                    ? 'Keep at least one part selected to print'
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 select-none ${
+                  includeAnswerSheet && checkedCount === 1
+                    ? 'opacity-65 cursor-not-allowed'
+                    : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeAnswerSheet}
+                  disabled={includeAnswerSheet && checkedCount === 1}
+                  onChange={() => togglePacketPart('answerSheet')}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                />
+                <span>OMR Answer Sheet</span>
+              </label>
+              <label
+                title={
+                  includeMarkScheme && checkedCount === 1
+                    ? 'Keep at least one part selected to print'
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 select-none ${
+                  includeMarkScheme && checkedCount === 1
+                    ? 'opacity-65 cursor-not-allowed'
+                    : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeMarkScheme}
+                  disabled={includeMarkScheme && checkedCount === 1}
+                  onChange={() => togglePacketPart('markScheme')}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                />
+                <span>Parent Mark Scheme</span>
+              </label>
+              {includeBooklet && (
+                <label
+                  title="Insert a dedicated full-A4 STOP page after each timed section (uncheck for compact paper-saving STOP banners)"
+                  className="inline-flex items-center gap-2 select-none cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeStopPages}
+                    onChange={(e) => setIncludeStopPages(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                  />
+                  <span>Full-Page STOP Sheets</span>
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* Quiet Paper Manifest Summary */}
+          <div className="rounded-xl border border-slate-200 bg-[#F7F8FA] p-4 space-y-1.5 text-xs text-slate-600">
+            <div className="font-semibold text-slate-900 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                {packType === 'TACTILE_3D_NETS' ? (
+                  <Scissors className="w-4 h-4 text-[#0284C7] shrink-0" />
+                ) : packType === 'WEAK_SPOT_16' ? (
+                  <Target className="w-4 h-4 text-[#0284C7] shrink-0" />
+                ) : (
+                  <FileText className="w-4 h-4 text-[#0284C7] shrink-0" />
+                )}
+                <span className="truncate">
+                  {packType === 'TACTILE_3D_NETS'
+                    ? '3D Cut-Out Shapes & Folding Sheet'
+                    : builtPaper
+                      ? builtPaper.title
+                      : 'Loading question bank...'}
+                </span>
+              </span>
+              {builtPaper && (
+                <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                  {builtPaper.mockCode}
+                </span>
+              )}
+            </div>
+
+            {packType === 'TACTILE_3D_NETS' ? (
+              <p className="leading-relaxed">
+                Cut out and fold the cube net and hole-punch paper sheet to build 3D shape skills
+                hands-on.
+              </p>
+            ) : builtPaper ? (
+              <div className="space-y-1">
+                <p className="leading-relaxed tabular-nums">
+                  {builtPaper.totalQuestions} questions · {builtPaper.totalMinutes} minutes across{' '}
+                  {builtPaper.sections.length} timed sections (
+                  {builtPaper.sections
+                    .map((s) => `${s.title.split(' ')[0]} ${s.questions.length}Q`)
+                    .join(' · ')}
+                  ).
+                </p>
+                {builtPaper.weakSpotSummary && (
+                  <p className="text-slate-700 leading-relaxed">
+                    Targeted mix: <strong>{builtPaper.weakSpotSummary.fixItCount}</strong> fresh
+                    Fix-It retry variants +{' '}
+                    <strong>{builtPaper.weakSpotSummary.weakSkillCount}</strong> lowest-confidence
+                    skills
+                    {builtPaper.weakSpotSummary.targetedSkillNames.length > 0
+                      ? ` (${builtPaper.weakSpotSummary.targetedSkillNames.slice(0, 3).join(', ')})`
+                      : ''}
+                    .
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-red-700">
+                  {questionsError || 'Could not load the question bank for printing.'}
+                </span>
+                {onReloadQuestions && (
+                  <button
+                    type="button"
+                    onClick={onReloadQuestions}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Retry</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -294,34 +632,39 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
               2. Photo-Mark Answer Sheet
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Upload a photo of his finished answer sheet to mark it and send missed questions to his Fix-It List.
+              Upload one clear photo of his completed A4 Answer Sheet to mark it and send missed
+              questions straight to his Fix-It List.
             </p>
           </div>
 
-          <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-[#F7F8FA] hover:bg-slate-100 hover:border-slate-400 p-6 text-center cursor-pointer transition-colors">
+          <label
+            className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
+              packType === 'TACTILE_3D_NETS' || !builtPaper
+                ? 'border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed'
+                : 'border-slate-300 bg-[#F7F8FA] hover:bg-slate-100 hover:border-slate-400 cursor-pointer'
+            }`}
+          >
             <input
               type="file"
               accept="image/*"
               capture="environment"
               onChange={handlePhotoUpload}
-              disabled={uploading || packType === 'TACTILE_3D_NETS'}
+              disabled={uploading || packType === 'TACTILE_3D_NETS' || !builtPaper}
               className="hidden"
             />
             {uploading ? (
               <div className="space-y-2">
                 <Camera className="w-7 h-7 text-[#0284C7] mx-auto" />
-                <p className="text-xs font-semibold text-slate-900">
-                  Reading pencil marks...
-                </p>
+                <p className="text-xs font-semibold text-slate-900">Reading pencil marks...</p>
               </div>
             ) : (
               <div className="space-y-2">
                 <Upload className="w-7 h-7 text-slate-400 mx-auto" />
-                <p className="text-xs font-semibold text-slate-900">
-                  Upload or take a photo
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Marking: {packType === 'FULL_20' ? `Practice Paper (20 Qs · ${setLabel})` : `Mini Paper (12 Qs · ${setLabel})`}
+                <p className="text-xs font-semibold text-slate-900">Upload or take a photo</p>
+                <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {builtPaper
+                    ? `Matched key: ${builtPaper.mockCode} (${builtPaper.totalQuestions} Qs)`
+                    : 'Select a mock paper to photo-mark'}
                 </p>
               </div>
             )}
@@ -336,7 +679,7 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
           {activeScan && (
             <div className="rounded-xl border border-slate-200 bg-[#F7F8FA] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-900">{activeScan.mockTitle}</span>
+                <span className="font-semibold text-slate-900 truncate">{activeScan.mockTitle}</span>
                 <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
                   {activeScan.score} / {activeScan.totalQuestions}
                 </span>
@@ -470,27 +813,66 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
         </div>
       </div>
 
-      {/* PRINTABLE A4 PREVIEW */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 space-y-8">
+      {/* PRINTABLE A4 PREVIEW BAR + QUICK JUMP CONTROLS (SCREEN ONLY) */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 px-1">
+        <div className="text-xs font-semibold text-slate-700">Live A4 Print Preview</div>
+        {packType !== 'TACTILE_3D_NETS' && builtPaper && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500">Jump to:</span>
+            {includeBooklet && (
+              <button
+                type="button"
+                onClick={() => scrollToPreviewPart('print-preview-booklet')}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cover &amp; Booklet
+              </button>
+            )}
+            {includeAnswerSheet && (
+              <button
+                type="button"
+                onClick={() => scrollToPreviewPart('print-preview-omr')}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                OMR Answer Sheet
+              </button>
+            )}
+            {includeMarkScheme && (
+              <button
+                type="button"
+                onClick={() => scrollToPreviewPart('print-preview-markscheme')}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Parent Mark Scheme
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* PRINTABLE A4 SHEET STACK */}
+      <div
+        ref={printContainerRef}
+        className="print-sheet-wrapper rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8 print:space-y-0"
+      >
         {packType === 'TACTILE_3D_NETS' ? (
           <div className="space-y-8">
-            <div className="border-b border-slate-200 pb-4 flex items-center justify-between">
+            <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between">
               <div>
                 <h3 className="font-display text-xl font-bold text-slate-900">
                   3D Cut-Out Shapes & Folding Sheet
                 </h3>
                 <p className="text-xs text-slate-600 mt-1">
-                  Cut along the solid outer lines, fold on the inner lines, and check which faces sit opposite each other.
+                  Cut along the solid outer lines, fold on the inner lines, and check which faces
+                  sit opposite each other.
                 </p>
               </div>
               <span className="text-xs text-slate-500">Hands-On 3D Practice</span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-8">
               <div className="border border-slate-300 rounded-xl p-6 flex flex-col items-center space-y-4 print-avoid-break">
-                <div className="text-sm font-semibold text-slate-900">
-                  1. Cross Cube Net
-                </div>
+                <div className="text-sm font-semibold text-slate-900">1. Cross Cube Net</div>
                 <svg width="240" height="300" viewBox="0 0 180 240">
                   {[
                     { x: 60, y: 10, label: '★' },
@@ -533,166 +915,85 @@ export const PaperBridgeStudio: React.FC<PaperBridgeStudioProps> = ({
                   2. Paper Folding & Hole Punch
                 </div>
                 <svg width="240" height="240" viewBox="0 0 200 200">
-                  <rect x="10" y="10" width="180" height="180" fill="#FFFFFF" stroke="#0F172A" strokeWidth="2" />
-                  <line x1="100" y1="10" x2="100" y2="190" stroke="#0F172A" strokeWidth="1.4" strokeDasharray="6 4" />
-                  <line x1="10" y1="100" x2="190" y2="100" stroke="#0F172A" strokeWidth="1.4" strokeDasharray="6 4" />
-                  <line x1="10" y1="10" x2="190" y2="190" stroke="#64748B" strokeWidth="1" strokeDasharray="3 4" />
-                  <circle cx="145" cy="55" r="9" fill="none" stroke="#0F172A" strokeWidth="2" />
+                  <rect
+                    x="10"
+                    y="10"
+                    width="180"
+                    height="180"
+                    fill="#FFFFFF"
+                    stroke="#0F172A"
+                    strokeWidth="2"
+                  />
+                  <line
+                    x1="100"
+                    y1="10"
+                    x2="100"
+                    y2="190"
+                    stroke="#0F172A"
+                    strokeWidth="1.4"
+                    strokeDasharray="6 4"
+                  />
+                  <line
+                    x1="10"
+                    y1="100"
+                    x2="190"
+                    y2="100"
+                    stroke="#0F172A"
+                    strokeWidth="1.4"
+                    strokeDasharray="6 4"
+                  />
+                  <line
+                    x1="10"
+                    y1="10"
+                    x2="190"
+                    y2="190"
+                    stroke="#64748B"
+                    strokeWidth="1"
+                    strokeDasharray="3 4"
+                  />
+                  <circle
+                    cx="145"
+                    cy="55"
+                    r="9"
+                    fill="none"
+                    stroke="#0F172A"
+                    strokeWidth="2"
+                  />
                   <text x="145" y="80" textAnchor="middle" fontSize="10" fill="#334155">
                     Punch Here
                   </text>
                 </svg>
                 <p className="text-xs text-slate-600 text-center">
-                  Fold on the dashed lines, punch the circle, and guess where all 4 holes will land before opening.
+                  Fold on the dashed lines, punch the circle, and guess where all 4 holes will land
+                  before opening.
                 </p>
               </div>
             </div>
           </div>
+        ) : builtPaper ? (
+          <PrintableMockSheet
+            paper={builtPaper}
+            candidateName={candidateField}
+            examDateLabel={examDateField}
+            includeBooklet={includeBooklet}
+            includeStopPages={includeStopPages}
+            includeAnswerSheet={includeAnswerSheet}
+            includeMarkScheme={includeMarkScheme}
+          />
         ) : (
-          <>
-            {/* PART 1: PRINTABLE QUESTION BOOKLET */}
-            <div className="space-y-6">
-              <div className="border-b-2 border-slate-900 pb-4 flex items-end justify-between">
-                <div>
-                  <div className="text-xs text-slate-500 font-medium">
-                    Warwickshire 11+ Practice Booklet
-                  </div>
-                  <h3 className="font-display text-xl font-bold text-slate-900 mt-1">
-                    {packTitle}
-                  </h3>
-                </div>
-                <div className="text-right text-xs text-slate-600">
-                  <div>Use an HB pencil · Do working in the margins</div>
-                  <div>Mark answers on the separate Answer Sheet</div>
-                </div>
-              </div>
-
-              <div className="space-y-6">
-                {selectedPackQuestions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="border-b border-slate-200 pb-5 space-y-2.5 print-avoid-break"
-                  >
-                    <div className="flex items-center justify-between text-xs font-mono text-slate-500">
-                      <span>Question {idx + 1}</span>
-                      <span>{q.omrFormat === 'DUAL_ABC_XYZ' ? 'Mark A–C and X–Z' : 'Mark A–E'}</span>
-                    </div>
-
-                    {q.stemPayload.passageParagraphs && (
-                      <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5 text-xs leading-relaxed text-slate-800 space-y-2">
-                        <div className="font-semibold">{q.stemPayload.passageTitle}</div>
-                        {q.stemPayload.passageParagraphs.map((p, i) => (
-                          <p key={i}>{p}</p>
-                        ))}
-                      </div>
-                    )}
-
-                    <p className="text-sm font-semibold text-slate-900">{q.stemPayload.prompt}</p>
-
-                    {q.stemPayload.highlightedExcerpt && (
-                      <div className="font-mono text-xs bg-slate-50 border border-slate-200 px-3 py-2 whitespace-pre-line">
-                        {q.stemPayload.highlightedExcerpt}
-                      </div>
-                    )}
-
-                    {q.stemPayload.nvrPanels && q.stemPayload.nvrPanels.length > 0 && (
-                      <div className="flex flex-wrap gap-3 py-1">
-                        {q.stemPayload.nvrPanels.map((p, i) => (
-                          <NvrSvgRenderer key={i} panel={p} size={84} />
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1 text-xs text-slate-800">
-                      {q.optionsPayload.map((opt) => (
-                        <div key={opt.code} className="inline-flex items-center gap-1.5">
-                          <span className="font-mono font-bold">{opt.code}.</span>
-                          {opt.nvrPanel ? (
-                            <NvrSvgRenderer panel={opt.nvrPanel} size={64} />
-                          ) : (
-                            <span>{opt.label}</span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* PART 2: SEPARATE-PAGE ANSWER SHEET WITH CORNER ALIGNMENT SQUARES */}
-            <div className="print-page-break border-2 border-slate-900 p-6 space-y-6 bg-[#FAF9F5]">
-              <div className="flex items-start justify-between gap-4">
-                <FiducialSquare pattern={[1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0]} />
-                <div className="text-center space-y-1">
-                  <div className="font-display text-lg font-bold text-slate-900">
-                    Warwickshire Answer Sheet · {setLabel}
-                  </div>
-                  <div className="text-xs text-slate-700">
-                    Draw ONE clear flat pencil line inside your chosen box: <span className="font-mono font-bold">[ — ]</span> · Rub out cleanly to change.
-                  </div>
-                </div>
-                <FiducialSquare pattern={[0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1]} />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5">
-                {selectedPackQuestions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="flex items-center justify-between gap-3 border-b border-slate-300 py-1.5"
-                  >
-                    <span className="font-mono text-xs font-bold text-slate-900 w-7 tabular-nums">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    {q.omrFormat === 'DUAL_ABC_XYZ' ? (
-                      <div className="flex items-center gap-3">
-                        <div className="flex items-center gap-1">
-                          {['A', 'B', 'C'].map((c) => (
-                            <span
-                              key={c}
-                              className="w-8 h-6 border border-slate-800 bg-white inline-flex items-center justify-center font-mono text-[10px] text-slate-500"
-                            >
-                              {c}
-                            </span>
-                          ))}
-                        </div>
-                        <span className="text-xs text-slate-400">+</span>
-                        <div className="flex items-center gap-1">
-                          {['X', 'Y', 'Z'].map((c) => (
-                            <span
-                              key={c}
-                              className="w-8 h-6 border border-slate-800 bg-white inline-flex items-center justify-center font-mono text-[10px] text-slate-500"
-                            >
-                              {c}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        {['A', 'B', 'C', 'D', 'E'].map((c) => (
-                          <span
-                            key={c}
-                            className="w-10 h-6 border border-slate-800 bg-white inline-flex items-center justify-center font-mono text-[10px] text-slate-500"
-                          >
-                            {c}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex items-end justify-between pt-2">
-                <FiducialSquare pattern={[1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0]} />
-                <div className="text-xs text-slate-600">
-                  Keep rough working on the Question Booklet—keep this Answer Sheet clean.
-                </div>
-                <FiducialSquare pattern={[0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0]} />
-              </div>
-            </div>
-          </>
+          <div className="py-12 text-center space-y-3 text-sm text-slate-600">
+            <p>{questionsError || 'Questions are still loading for the printable mock.'}</p>
+            {onReloadQuestions && (
+              <button
+                type="button"
+                onClick={onReloadQuestions}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0284C7] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0369A1] cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reload Questions</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

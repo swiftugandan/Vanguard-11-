@@ -511,7 +511,7 @@ export const ExpeditionHub: React.FC<ExpeditionHubProps> = ({
               <h2 className="font-display text-lg font-bold text-slate-900">Goofy Arcade</h2>
               <p className="text-xs text-slate-700 leading-relaxed">
                 {arcadeTokens > 0
-                  ? 'Spend a token on Pencil Vault, Fish Flop Catch, or Paper Plane!'
+                  ? 'Spend a token on 6 goofy & 11+ brain-boost doodle games!'
                   : 'Finish a practice set or Word Vault drill to earn a token.'}
               </p>
             </div>

@@ -1328,6 +1328,7 @@ export async function getParentAnalytics(userId: number) {
         activeCount: totalForge - retiredForge,
         retiredCount: retiredForge,
         clearRatePct: forgeClearRate,
+        activeQuestionIds: forgeCards.filter((c) => !c.retired).map((c) => c.questionId),
       },
       vocabSummary: {
         savedCount: vocabRows.length,

@@ -40,6 +40,8 @@ export type DoodleSoundName =
   | 'splash'
   | 'bonk'
   | 'swoosh'
+  | 'splat'
+  | 'flap'
   | 'fanfare'
   // Gentle Study cues
   | 'pencilTap'
@@ -241,6 +243,39 @@ export function playDoodleSound(name: DoodleSoundName, muted: boolean): void {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.19);
+      return;
+    }
+
+    if (name === 'splat') {
+      // Bubbly watercolour pop (quick downward-then-upward chirp)
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(480, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.055);
+      osc.frequency.exponentialRampToValueAtTime(680, now + 0.12);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.15);
+      return;
+    }
+
+    if (name === 'flap') {
+      // Soft fin bubble-flap
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(470, now + 0.085);
+      gain.gain.setValueAtTime(0.095, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
       return;
     }
 

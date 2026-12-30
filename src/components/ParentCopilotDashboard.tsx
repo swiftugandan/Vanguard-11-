@@ -77,6 +77,7 @@ interface ParentAnalyticsPayload {
     activeCount: number;
     retiredCount: number;
     clearRatePct: number;
+    activeQuestionIds?: string[];
   };
   vocabSummary?: {
     savedCount: number;
@@ -145,6 +146,8 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
   const [callsignInput, setCallsignInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [configToast, setConfigToast] = useState<string | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [questionsError, setQuestionsError] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [resettingProgress, setResettingProgress] = useState(false);
 
@@ -180,6 +183,9 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
       if (qRes.ok) {
         const qJson = await qRes.json();
         setAllQuestions(qJson.questions ?? []);
+        setQuestionsError(null);
+      } else {
+        setQuestionsError('Could not load the question bank for printing. Tap Retry to try again.');
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not load Parent View.');
@@ -196,6 +202,7 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
   const patchConfig = async (payload: Record<string, unknown>, successMsg: string) => {
     setSavingConfig(true);
     setConfigToast(null);
+    setConfigError(null);
     try {
       const res = await authFetch('/api/parent/config', {
         method: 'PATCH',
@@ -218,7 +225,7 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
       onConfigUpdated();
       window.setTimeout(() => setConfigToast(null), 3000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not save settings.');
+      setConfigError(err instanceof Error ? err.message : 'Could not save settings.');
     } finally {
       setSavingConfig(false);
     }
@@ -227,6 +234,7 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
   const handleResetProgress = async () => {
     setResettingProgress(true);
     setConfigToast(null);
+    setConfigError(null);
     try {
       const res = await authFetch('/api/parent/reset-progress', {
         method: 'POST',
@@ -249,7 +257,7 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
       onConfigUpdated();
       window.setTimeout(() => setConfigToast(null), 4000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not reset progress right now.');
+      setConfigError(err instanceof Error ? err.message : 'Could not reset progress right now.');
     } finally {
       setResettingProgress(false);
     }
@@ -372,7 +380,7 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
             };
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+    <div className="mx-auto max-w-[1120px] px-4 sm:px-6 py-6 sm:py-8 space-y-8 print:max-w-none print:p-0 print:space-y-0">
       <div className="no-print space-y-1.5">
         <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
           {pageHeader.title}
@@ -383,6 +391,19 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
       {configToast && (
         <div className="no-print rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
           {configToast}
+        </div>
+      )}
+
+      {configError && (
+        <div className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800 flex items-center justify-between gap-3">
+          <span>{configError}</span>
+          <button
+            type="button"
+            onClick={() => setConfigError(null)}
+            className="font-semibold text-red-900 hover:underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -581,9 +602,11 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
                       />
                       <button
                         type="button"
-                        disabled={savingConfig}
-                        onClick={() => patchConfig({ callsign: callsignInput }, 'Nickname saved.')}
-                        className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        disabled={savingConfig || callsignInput.trim().length === 0}
+                        onClick={() =>
+                          patchConfig({ callsign: callsignInput.trim() }, 'Nickname saved.')
+                        }
+                        className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                       >
                         Save
                       </button>
@@ -963,7 +986,12 @@ export const ParentCopilotDashboard: React.FC<ParentCopilotDashboardProps> = ({
         {activeTab === 'PAPER_BRIDGE' && (
           <PaperBridgeStudio
             parentToken={parentToken}
+            candidateName={data.profile.callsign}
             allQuestions={allQuestions}
+            questionsError={questionsError}
+            onReloadQuestions={() => loadDashboard()}
+            masteryNodes={data.masteryNodes}
+            activeForgeQuestionIds={data.glitchForgeSummary.activeQuestionIds ?? []}
             scanHistory={data.omrScans}
             onScanSaved={() => loadDashboard()}
             onParentSessionExpired={onParentSessionExpired}

@@ -1,9 +1,12 @@
 import type { ArcadeGameId } from '../components/SubjectDoodles.tsx';
 
 export interface ArcadeBestScores {
-  pencilVault: number;
+  bubblePop: number;
   fishFlop: number;
   paperPlane: number;
+  eraserBounce: number;
+  crabSplat: number;
+  flappyFish: number;
 }
 
 export interface ArcadeState {
@@ -19,9 +22,12 @@ export interface ArcadeState {
 const DEFAULT_ARCADE_STATE: ArcadeState = {
   tokens: 1, // 1 starter Welcome Token so the child can try a game right away
   bestScores: {
-    pencilVault: 0,
+    bubblePop: 0,
     fishFlop: 0,
     paperPlane: 0,
+    eraserBounce: 0,
+    crabSplat: 0,
+    flappyFish: 0,
   },
   totalRunsPlayed: 0,
   soundMuted: false,
@@ -50,9 +56,12 @@ export function loadArcadeState(uid: string): ArcadeState {
     return {
       tokens: typeof parsed.tokens === 'number' && parsed.tokens >= 0 ? Math.floor(parsed.tokens) : 1,
       bestScores: {
-        pencilVault: Number(parsed.bestScores?.pencilVault) || 0,
+        bubblePop: Number(parsed.bestScores?.bubblePop) || 0,
         fishFlop: Number(parsed.bestScores?.fishFlop) || 0,
         paperPlane: Number(parsed.bestScores?.paperPlane) || 0,
+        eraserBounce: Number(parsed.bestScores?.eraserBounce) || 0,
+        crabSplat: Number(parsed.bestScores?.crabSplat) || 0,
+        flappyFish: Number(parsed.bestScores?.flappyFish) || 0,
       },
       totalRunsPlayed: Number(parsed.totalRunsPlayed) || 0,
       soundMuted: Boolean(parsed.soundMuted),

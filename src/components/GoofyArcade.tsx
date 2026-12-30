@@ -12,6 +12,13 @@ import {
 import type { ArcadeState } from '../lib/arcadeStore.ts';
 import { playDoodleSound } from '../lib/doodleSoundFx.ts';
 import { DoodleBuddy, GoofyFishIcon } from './DoodleBuddy.tsx';
+import {
+  CrabSplatCanvas,
+  EraserBounceCanvas,
+  FlappyFishCanvas,
+  type ArcadeHudState,
+  type CanvasGameProps,
+} from './GoofyBrainGames.tsx';
 import { ArcadeGameDoodle, type ArcadeGameId } from './SubjectDoodles.tsx';
 
 interface GoofyArcadeProps {
@@ -23,10 +30,14 @@ interface GoofyArcadeProps {
 }
 
 type GamePhase = 'TITLE_MENU' | 'PLAYING' | 'ROUND_SUMMARY';
+type ArcadeCategory = 'CLASSIC' | 'BRAIN_BOOST';
+type LobbyFilter = 'ALL' | ArcadeCategory;
 
 interface GameCatalogItem {
   id: ArcadeGameId;
   title: string;
+  category: ArcadeCategory;
+  brainNote?: string;
   controlLabel: string;
   tagline: string;
   howToPlay: string;
@@ -35,16 +46,52 @@ interface GameCatalogItem {
 
 const ARCADE_GAMES: GameCatalogItem[] = [
   {
-    id: 'pencilVault',
-    title: 'Pencil Vault',
-    controlLabel: 'Hold & Let Go',
-    tagline: 'Bend a giant pencil to boing over goofy fish bowls and sleepy cats!',
-    howToPlay: 'Press & hold anywhere (or Spacebar) to bend your pencil, then let go to vault!',
-    durationLabel: '45 sec sprint',
+    id: 'eraserBounce',
+    title: 'Eraser Bounce Climb',
+    category: 'BRAIN_BOOST',
+    brainNote: '11+ Mental Maths',
+    controlLabel: 'Slide / Arrow Keys',
+    tagline: 'Boing up a sketchbook tower and land on golden 11+ Maths boost pads to skyrocket!',
+    howToPlay:
+      'Steer with mouse, finger, or Left/Right arrows. Bounce on the right yellow Maths answer pad for a giant rocket boost!',
+    durationLabel: '45 sec climb',
+  },
+  {
+    id: 'crabSplat',
+    title: 'Ink Splat Whack-a-Crab',
+    category: 'BRAIN_BOOST',
+    brainNote: '11+ Vocab & Numbers',
+    controlLabel: 'Tap / Click / Keys 1–9',
+    tagline: 'Splat cheeky inkpot crabs holding matching 11+ synonyms, antonyms, or multiples!',
+    howToPlay:
+      'Watch the target rule above the inkpots and tap matching crabs (or press keys 1–9). Golden crowned crabs are always a free bonus!',
+    durationLabel: '45 sec splash',
+  },
+  {
+    id: 'flappyFish',
+    title: 'Flappy Goofy Fish',
+    category: 'BRAIN_BOOST',
+    brainNote: '11+ Sequences & VR',
+    controlLabel: 'Tap / Click / Space',
+    tagline: 'Flap our goofy fish through giant pencils and dive through the right 11+ answer gate!',
+    howToPlay:
+      'Tap anywhere or press Space to flap. Read the puzzle above and swim through the matching top or bottom answer bubble!',
+    durationLabel: '45 sec swim',
+  },
+  {
+    id: 'bubblePop',
+    title: 'Doodle Bubble Pop',
+    category: 'CLASSIC',
+    controlLabel: 'Tap / Click / Swipe',
+    tagline: 'Pop floating doodle bubbles, chain rainbow shockwaves, and dodge grumpy ink blobs!',
+    howToPlay:
+      'Tap, click, or swipe across floating bubbles to pop them! Pop gold Star Bubbles to burst every bubble nearby, and avoid spiky purple ink blobs.',
+    durationLabel: '45 sec pop',
   },
   {
     id: 'fishFlop',
     title: 'Fish Flop Catch',
+    category: 'CLASSIC',
     controlLabel: 'Slide / Tap / Arrows',
     tagline: 'Zoom your stick figure net to catch flying goofy fish and dodge soggy boots!',
     howToPlay: 'Move your mouse, drag your finger, or use Left/Right arrows to catch fish.',
@@ -53,6 +100,7 @@ const ARCADE_GAMES: GameCatalogItem[] = [
   {
     id: 'paperPlane',
     title: 'Paper Plane Fling',
+    category: 'CLASSIC',
     controlLabel: 'Drag & Release',
     tagline: 'Pull back like a slingshot and swoop through floating star rings!',
     howToPlay: 'Drag backwards from the stick figure to aim, then let go! You get 5 throws.',
@@ -223,15 +271,10 @@ function drawGoofyFish(
 }
 
 // ============================================================================
-// GAME 1: PENCIL VAULT (Hold & Release to Pole-Vault over Goofy Obstacles)
+// GAME 1: DOODLE BUBBLE POP (Tap / Swipe Floating Bubbles & Rainbow Chain Pops)
 // ============================================================================
-interface CanvasGameProps {
-  muted: boolean;
-  onHudUpdate: (hud: { score: number; primaryStat: string; hearts?: number }) => void;
-  onGameOver: (finalScore: number, headline: string) => void;
-}
 
-const PencilVaultCanvas: React.FC<CanvasGameProps> = ({ muted, onHudUpdate, onGameOver }) => {
+const BubblePopCanvas: React.FC<CanvasGameProps> = ({ muted, onHudUpdate, onGameOver }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
@@ -247,36 +290,30 @@ const PencilVaultCanvas: React.FC<CanvasGameProps> = ({ muted, onHudUpdate, onGa
     if (!ctx) return;
 
     const W = 760;
-    const H = 360;
+    const H = 380;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const groundY = H - 54;
-    const runnerX = 148;
-
-    let runnerY = groundY;
-    let vy = 0;
-    let charging = false;
-    let charge = 0; // 0..1
-    let runPhase = 0;
-    let flipAngle = 0;
-    let invulnTimer = 0;
-    let hearts = 3;
-    let score = 0;
-    let streak = 0;
-    let timeLeft = 45;
-    let speed = 250;
-    let spawnTimer = 1.1;
-    let ended = false;
-
-    interface Obstacle {
+    interface Bubble {
+      id: number;
       x: number;
-      w: number;
-      h: number;
-      kind: 'fishbowl' | 'erasers' | 'cat';
-      cleared: boolean;
+      y: number;
+      r: number;
+      vy: number;
+      wobblePhase: number;
+      wobbleAmp: number;
+      kind: 'fish' | 'star' | 'rainbow' | 'spiky';
+    }
+
+    interface RingBurst {
+      x: number;
+      y: number;
+      r: number;
+      maxR: number;
+      color: string;
+      life: number;
     }
 
     interface PopText {
@@ -287,63 +324,201 @@ const PencilVaultCanvas: React.FC<CanvasGameProps> = ({ muted, onHudUpdate, onGa
       life: number;
     }
 
-    const obstacles: Obstacle[] = [];
+    const bubbles: Bubble[] = [];
+    const bursts: RingBurst[] = [];
     const pops: PopText[] = [];
 
-    const startCharge = () => {
-      if (ended) return;
-      if (runnerY >= groundY - 1) {
-        charging = true;
-      }
+    let nextId = 1;
+    let score = 0;
+    let poppedCount = 0;
+    let combo = 0;
+    let comboTimer = 0;
+    let hearts = 3;
+    let timeLeft = 45;
+    let spawnTimer = 0.25;
+    let pointerHeld = false;
+    let buddyCheerTimer = 0;
+    let ended = false;
+
+    const spawnBubble = () => {
+      if (bubbles.length >= 13) return;
+      const roll = Math.random();
+      const kind: Bubble['kind'] =
+        roll < 0.14 ? 'rainbow' : roll < 0.30 ? 'spiky' : roll < 0.62 ? 'star' : 'fish';
+      const r = kind === 'rainbow' ? 34 : kind === 'spiky' ? 27 : 29 + Math.random() * 7;
+      bubbles.push({
+        id: nextId++,
+        x: 78 + Math.random() * (W - 156),
+        y: H + r + 10,
+        r,
+        vy:
+          kind === 'rainbow'
+            ? 84 + Math.random() * 28
+            : kind === 'spiky'
+              ? 64 + Math.random() * 26
+              : 62 + Math.random() * 34,
+        wobblePhase: Math.random() * Math.PI * 2,
+        wobbleAmp: 16 + Math.random() * 18,
+        kind,
+      });
     };
 
-    const releaseJump = () => {
-      if (ended || !charging) return;
-      charging = false;
-      if (runnerY >= groundY - 2) {
-        const power = 430 + Math.min(1, charge) * 280;
-        vy = -power;
-        flipAngle = 0.05;
-        playDoodleSound('boing', mutedRef.current);
+    // Start with a few cheerful bubbles already rising so play begins immediately
+    for (let i = 0; i < 4; i++) {
+      spawnBubble();
+      if (bubbles[i]) {
+        bubbles[i].y = H - 55 - i * 52;
+        if (bubbles[i].kind === 'spiky') bubbles[i].kind = 'fish';
       }
-      charge = 0;
-    };
+    }
 
-    const onPointerDown = (e: PointerEvent) => {
-      e.preventDefault();
-      startCharge();
+    const pushHud = () => {
+      onHudRef.current({
+        score,
+        primaryStat: `${Math.ceil(timeLeft)}s left`,
+        hearts,
+      });
     };
-    const onPointerUp = (e: PointerEvent) => {
-      e.preventDefault();
-      releaseJump();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' || e.code === 'ArrowUp') {
-        e.preventDefault();
-        if (!e.repeat) startCharge();
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space' || e.code === 'ArrowUp') {
-        e.preventDefault();
-        releaseJump();
-      }
-    };
-
-    canvas.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-
-    let lastTime = performance.now();
-    let hudTick = 0;
-    let rafId = 0;
 
     const finish = (headline: string) => {
       if (ended) return;
       ended = true;
       playDoodleSound('fanfare', mutedRef.current);
-      onOverRef.current(score, headline);
+      onOverRef.current(
+        score,
+        headline,
+        `${poppedCount} doodle bubble${poppedCount === 1 ? '' : 's'} popped!`,
+      );
+    };
+
+    const popBubbleAtIndex = (idx: number, fromShockwave = false) => {
+      const b = bubbles[idx];
+      if (!b) return;
+      bubbles.splice(idx, 1);
+
+      if (b.kind === 'spiky') {
+        if (fromShockwave) return;
+        hearts -= 1;
+        combo = 0;
+        comboTimer = 0;
+        bursts.push({ x: b.x, y: b.y, r: 10, maxR: 54, color: '#DC2626', life: 0.45 });
+        pops.push({ x: b.x - 32, y: b.y - 10, text: 'OUCH! SPIKY!', color: '#DC2626', life: 0.9 });
+        playDoodleSound('bonk', mutedRef.current);
+        pushHud();
+        if (hearts <= 0) {
+          finish('Popped too many spiky blobs — super quick tapping!');
+        }
+        return;
+      }
+
+      poppedCount += 1;
+      combo = comboTimer > 0 ? combo + 1 : 1;
+      comboTimer = 1.45;
+      buddyCheerTimer = 0.35;
+
+      const basePts = b.kind === 'rainbow' ? 30 : b.kind === 'star' ? 15 : 10;
+      const pts = basePts + Math.min(25, (combo - 1) * 5);
+      score += pts;
+
+      const burstColor =
+        b.kind === 'rainbow' ? '#F59E0B' : b.kind === 'star' ? '#10B981' : '#0284C7';
+      bursts.push({
+        x: b.x,
+        y: b.y,
+        r: b.r * 0.5,
+        maxR: b.kind === 'rainbow' ? 170 : b.r * 1.9,
+        color: burstColor,
+        life: b.kind === 'rainbow' ? 0.55 : 0.35,
+      });
+
+      pops.push({
+        x: b.x - 24,
+        y: b.y - 8,
+        text:
+          b.kind === 'rainbow'
+            ? `CHAIN +${pts}!`
+            : combo >= 3
+              ? `POP +${pts} (${combo}x)`
+              : `+${pts}`,
+        color: burstColor,
+        life: 0.85,
+      });
+
+      if (b.kind === 'rainbow') {
+        playDoodleSound('ding', mutedRef.current);
+        playDoodleSound('splat', mutedRef.current);
+        // Chain-pop all nearby friendly bubbles within 175px!
+        for (let j = bubbles.length - 1; j >= 0; j--) {
+          const other = bubbles[j];
+          if (other.kind !== 'spiky' && Math.hypot(other.x - b.x, other.y - b.y) <= 175) {
+            popBubbleAtIndex(j, true);
+          }
+        }
+      } else if (!fromShockwave) {
+        playDoodleSound('splat', mutedRef.current);
+      }
+      pushHud();
+    };
+
+    const tryPopAt = (clientX: number, clientY: number, isSwipe: boolean) => {
+      if (ended) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = ((clientX - rect.left) / rect.width) * W;
+      const py = ((clientY - rect.top) / rect.height) * H;
+
+      // Check top-most (last drawn) bubble first with generous +10px touch padding
+      for (let i = bubbles.length - 1; i >= 0; i--) {
+        const b = bubbles[i];
+        const hitRadius = b.kind === 'spiky' ? b.r - 2 : b.r + 12;
+        if (Math.hypot(px - b.x, py - b.y) <= hitRadius) {
+          // Don't unfairly penalise an accidental drag-swipe grazing a spiky blob
+          if (isSwipe && b.kind === 'spiky') return;
+          popBubbleAtIndex(i, false);
+          return;
+        }
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      e.preventDefault();
+      pointerHeld = true;
+      tryPopAt(e.clientX, e.clientY, false);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!pointerHeld) return;
+      tryPopAt(e.clientX, e.clientY, true);
+    };
+    const onPointerUp = () => {
+      pointerHeld = false;
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    let lastTime = performance.now();
+    let hudTick = 0;
+    let rafId = 0;
+
+    const drawStarShape = (cx: number, cy: number, outerR: number, fill: string) => {
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 1.8;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? outerR : outerR * 0.48;
+        const a = (Math.PI * i) / 5 - Math.PI / 2;
+        const sx = cx + Math.cos(a) * r;
+        const sy = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     };
 
     const loop = (now: number) => {
@@ -352,240 +527,183 @@ const PencilVaultCanvas: React.FC<CanvasGameProps> = ({ muted, onHudUpdate, onGa
 
       if (!ended) {
         timeLeft = Math.max(0, timeLeft - dt);
-        speed = Math.min(410, 255 + (45 - timeLeft) * 3.4);
-
-        if (charging && runnerY >= groundY - 1) {
-          charge = Math.min(1, charge + dt * 1.45);
+        if (comboTimer > 0) {
+          comboTimer = Math.max(0, comboTimer - dt);
+          if (comboTimer === 0) combo = 0;
         }
+        if (buddyCheerTimer > 0) buddyCheerTimer = Math.max(0, buddyCheerTimer - dt);
 
-        // Physics
-        vy += 1280 * dt;
-        runnerY += vy * dt;
-        if (runnerY >= groundY) {
-          runnerY = groundY;
-          vy = 0;
-          flipAngle = 0;
-        } else {
-          flipAngle += dt * 7.5;
-        }
-
-        runPhase += dt * (speed / 24);
-        if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dt);
-
-        // Spawn obstacles
         spawnTimer -= dt;
         if (spawnTimer <= 0) {
-          const kinds: Obstacle['kind'][] = ['fishbowl', 'erasers', 'cat'];
-          const kind = kinds[Math.floor(Math.random() * kinds.length)];
-          obstacles.push({
-            x: W + 40,
-            w: kind === 'cat' ? 46 : 38,
-            h: kind === 'erasers' ? 54 : kind === 'fishbowl' ? 40 : 34,
-            kind,
-            cleared: false,
-          });
-          spawnTimer = 1.15 + Math.random() * 0.85;
+          spawnBubble();
+          spawnTimer = Math.max(0.36, 0.72 - (45 - timeLeft) * 0.007);
         }
 
-        // Move obstacles & check collisions
-        for (let i = obstacles.length - 1; i >= 0; i--) {
-          const ob = obstacles[i];
-          ob.x -= speed * dt;
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+          const b = bubbles[i];
+          b.y -= b.vy * dt;
+          b.wobblePhase += dt * 2.6;
+          b.x += Math.sin(b.wobblePhase) * b.wobbleAmp * dt;
+          b.x = Math.max(b.r + 52, Math.min(W - b.r - 16, b.x));
 
-          // Score when cleared
-          if (!ob.cleared && ob.x + ob.w < runnerX - 10) {
-            ob.cleared = true;
-            streak += 1;
-            const pts = 10 + Math.min(20, (streak - 1) * 5);
-            score += pts;
-            pops.push({
-              x: runnerX,
-              y: runnerY - 62,
-              text: streak > 1 ? `+${pts} (${streak}x!)` : `+${pts}`,
-              color: '#059669',
-              life: 0.9,
-            });
-            playDoodleSound('ding', mutedRef.current);
+          if (b.y + b.r < -18) {
+            bubbles.splice(i, 1);
           }
+        }
 
-          // Collision box
-          const hitX = runnerX + 10 > ob.x + 6 && runnerX - 10 < ob.x + ob.w - 6;
-          const hitY = runnerY > groundY - ob.h + 8;
-          if (hitX && hitY && invulnTimer <= 0) {
-            hearts -= 1;
-            streak = 0;
-            invulnTimer = 1.1;
-            vy = -320;
-            pops.push({
-              x: runnerX,
-              y: runnerY - 58,
-              text: 'BOINK!',
-              color: '#DC2626',
-              life: 0.9,
-            });
-            playDoodleSound('bonk', mutedRef.current);
-            if (hearts <= 0) {
-              finish('Wobbly landing — great vaulting!');
-            }
-          }
-
-          if (ob.x + ob.w < -40) {
-            obstacles.splice(i, 1);
-          }
+        for (let i = bursts.length - 1; i >= 0; i--) {
+          const br = bursts[i];
+          br.r += (br.maxR - br.r) * Math.min(1, dt * 11);
+          br.life -= dt;
+          if (br.life <= 0) bursts.splice(i, 1);
         }
 
         for (let i = pops.length - 1; i >= 0; i--) {
-          pops[i].y -= 36 * dt;
+          pops[i].y -= 34 * dt;
           pops[i].life -= dt;
           if (pops[i].life <= 0) pops.splice(i, 1);
         }
 
         if (timeLeft <= 0 && !ended) {
-          finish('Time up — awesome pencil vault!');
+          finish('Time up — bubble popping champion!');
         }
 
         hudTick += dt;
-        if (hudTick >= 0.1) {
+        if (hudTick >= 0.12) {
           hudTick = 0;
-          onHudRef.current({
-            score,
-            primaryStat: `${Math.ceil(timeLeft)}s left`,
-            hearts,
-          });
+          pushHud();
         }
       }
 
-      // Draw frame
       drawNotebookPaper(ctx, W, H);
 
-      // Ground line
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, groundY + 2);
-      ctx.lineTo(W, groundY + 2);
-      ctx.stroke();
+      // Cheerful stick figure cheering at bottom-left margin
+      drawStickFigure(ctx, 84, H - 18, { armsUp: buddyCheerTimer > 0 });
 
-      // Hint strip at bottom
-      ctx.fillStyle = '#64748B';
-      ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(
-        charging ? 'Release now to BOING!' : 'Hold anywhere (or Space) to bend the pencil...',
-        62,
-        H - 20,
-      );
-
-      // Draw obstacles
-      for (const ob of obstacles) {
+      // Expanding pop rings
+      for (const br of bursts) {
         ctx.save();
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 2.6;
-        ctx.lineJoin = 'round';
-        if (ob.kind === 'fishbowl') {
-          ctx.fillStyle = '#BAE6FD';
+        ctx.globalAlpha = Math.max(0, br.life * 2);
+        ctx.strokeStyle = br.color;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.arc(br.x, br.y, br.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw floating bubbles
+      for (const b of bubbles) {
+        ctx.save();
+        if (b.kind === 'spiky') {
+          // Grumpy purple spiky ink blob
+          ctx.fillStyle = '#9333EA';
+          ctx.strokeStyle = '#1E293B';
+          ctx.lineWidth = 2.4;
           ctx.beginPath();
-          ctx.arc(ob.x + ob.w / 2, groundY - ob.h / 2, ob.w / 2, 0, Math.PI * 2);
+          const spikes = 12;
+          for (let k = 0; k < spikes * 2; k++) {
+            const rad = k % 2 === 0 ? b.r + 5 : b.r - 4;
+            const a = (Math.PI * k) / spikes + b.wobblePhase * 0.25;
+            const sx = b.x + Math.cos(a) * rad;
+            const sy = b.y + Math.sin(a) * rad;
+            if (k === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
           ctx.fill();
           ctx.stroke();
-          drawGoofyFish(ctx, ob.x + ob.w / 2, groundY - ob.h / 2 + 2, 8, '#FB923C');
-        } else if (ob.kind === 'erasers') {
-          ctx.fillStyle = '#FDA4AF';
-          ctx.fillRect(ob.x, groundY - ob.h, ob.w, ob.h * 0.55);
-          ctx.strokeRect(ob.x, groundY - ob.h, ob.w, ob.h * 0.55);
-          ctx.fillStyle = '#93C5FD';
-          ctx.fillRect(ob.x, groundY - ob.h * 0.45, ob.w, ob.h * 0.45);
-          ctx.strokeRect(ob.x, groundY - ob.h * 0.45, ob.w, ob.h * 0.45);
-        } else {
-          // Sleepy doodle cat
-          ctx.fillStyle = '#FDE68A';
+
+          // Grumpy doodle eyes
+          ctx.fillStyle = '#FFFFFF';
           ctx.beginPath();
-          ctx.roundRect(ob.x, groundY - ob.h + 8, ob.w, ob.h - 8, 12);
+          ctx.arc(b.x - 8, b.y - 3, 5, 0, Math.PI * 2);
+          ctx.arc(b.x + 8, b.y - 3, 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          // Cat ears
-          ctx.beginPath();
-          ctx.moveTo(ob.x + 6, groundY - ob.h + 10);
-          ctx.lineTo(ob.x + 11, groundY - ob.h);
-          ctx.lineTo(ob.x + 17, groundY - ob.h + 10);
-          ctx.moveTo(ob.x + 24, groundY - ob.h + 10);
-          ctx.lineTo(ob.x + 29, groundY - ob.h);
-          ctx.lineTo(ob.x + 35, groundY - ob.h + 10);
-          ctx.fill();
-          ctx.stroke();
-          // Zzz eyes
           ctx.fillStyle = '#1E293B';
-          ctx.font = '700 11px "IBM Plex Mono", monospace';
-          ctx.fillText('zZz', ob.x + 11, groundY - ob.h - 4);
+          ctx.beginPath();
+          ctx.arc(b.x - 7, b.y - 3, 2, 0, Math.PI * 2);
+          ctx.arc(b.x + 7, b.y - 3, 2, 0, Math.PI * 2);
+          ctx.fill();
+          // Angry eyebrows + frown
+          ctx.beginPath();
+          ctx.moveTo(b.x - 13, b.y - 10);
+          ctx.lineTo(b.x - 4, b.y - 7);
+          ctx.moveTo(b.x + 13, b.y - 10);
+          ctx.lineTo(b.x + 4, b.y - 7);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(b.x, b.y + 11, 6, 1.15 * Math.PI, 1.85 * Math.PI);
+          ctx.stroke();
+        } else {
+          // Glossy translucent doodle soap bubble
+          ctx.fillStyle =
+            b.kind === 'rainbow'
+              ? 'rgba(253, 224, 71, 0.85)'
+              : b.kind === 'star'
+                ? 'rgba(187, 247, 208, 0.85)'
+                : 'rgba(224, 242, 254, 0.88)';
+          ctx.strokeStyle = b.kind === 'rainbow' ? '#D97706' : '#1E293B';
+          ctx.lineWidth = b.kind === 'rainbow' ? 3 : 2.4;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // White glossy bubble shine
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.r - 6, 1.12 * Math.PI, 1.48 * Math.PI);
+          ctx.stroke();
+
+          // Cute doodle icon inside bubble
+          if (b.kind === 'fish') {
+            drawGoofyFish(ctx, b.x + 2, b.y + 1, 11, '#FB923C', Math.sin(b.wobblePhase) * 0.14);
+          } else if (b.kind === 'star') {
+            drawStarShape(b.x, b.y, 12, '#FDE047');
+          } else {
+            drawStarShape(b.x, b.y, 15, '#FFFFFF');
+          }
         }
         ctx.restore();
       }
 
-      // Draw giant yellow pencil held by runner
-      ctx.save();
-      ctx.strokeStyle = '#F59E0B';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      if (charging) {
-        const bend = 16 + charge * 26;
-        ctx.moveTo(runnerX + 6, runnerY - 22);
-        ctx.quadraticCurveTo(runnerX + 26 + bend * 0.5, runnerY - 22 - bend, runnerX + 34, groundY);
-      } else {
-        ctx.moveTo(runnerX - 18, runnerY - 24);
-        ctx.lineTo(runnerX + 30, runnerY - 28);
-      }
-      ctx.stroke();
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.restore();
-
-      // Charge meter next to stick figure when bending pencil
-      if (charging) {
-        ctx.save();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 2;
-        ctx.fillRect(runnerX - 24, runnerY - 76, 48, 10);
-        ctx.fillStyle = charge > 0.7 ? '#10B981' : '#0284C7';
-        ctx.fillRect(runnerX - 22, runnerY - 74, Math.round(44 * charge), 6);
-        ctx.strokeRect(runnerX - 24, runnerY - 76, 48, 10);
-        ctx.restore();
-      }
-
-      // Draw stick figure (blinks slightly when invulnerable)
-      if (invulnTimer <= 0 || Math.floor(invulnTimer * 16) % 2 === 0) {
-        drawStickFigure(ctx, runnerX, runnerY, {
-          runPhase,
-          airborne: runnerY < groundY - 2,
-          tumbleAngle: runnerY < groundY - 2 ? Math.sin(flipAngle) * 0.45 : 0,
-        });
-      }
-
-      // Pop scores
+      // Floating score pops
       for (const p of pops) {
         ctx.save();
         ctx.globalAlpha = Math.max(0, p.life);
         ctx.fillStyle = p.color;
-        ctx.font = '700 16px "Bricolage Grotesque", sans-serif';
-        ctx.fillText(p.text, p.x - 12, p.y);
+        ctx.font = '700 17px "Bricolage Grotesque", sans-serif';
+        ctx.fillText(p.text, p.x, p.y);
         ctx.restore();
       }
+
+      // Quiet bottom hint
+      ctx.fillStyle = '#64748B';
+      ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(
+        'Tap or swipe bubbles to pop! Gold Star Bubbles chain-pop nearby bubbles — dodge spiky purple blobs.',
+        126,
+        H - 12,
+      );
 
       if (!ended) {
         rafId = requestAnimationFrame(loop);
       }
     };
 
-    onHudRef.current({ score: 0, primaryStat: '45s left', hearts: 3 });
+    pushHud();
     rafId = requestAnimationFrame(loop);
 
     return () => {
       cancelAnimationFrame(rafId);
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
     };
   }, []);
 
@@ -593,7 +711,7 @@ const PencilVaultCanvas: React.FC<CanvasGameProps> = ({ muted, onHudUpdate, onGa
     <canvas
       ref={canvasRef}
       className="w-full h-auto block rounded-xl border-2 border-[#1E293B] bg-[#FDFBF4] touch-none select-none cursor-pointer"
-      style={{ aspectRatio: '760 / 360' }}
+      style={{ aspectRatio: '760 / 380' }}
     />
   );
 };
@@ -1266,31 +1384,44 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
   onBackToStudy,
 }) => {
   const [selectedGameId, setSelectedGameId] = useState<ArcadeGameId | null>(null);
+  const [lobbyFilter, setLobbyFilter] = useState<LobbyFilter>('ALL');
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
   const [runNonce, setRunNonce] = useState(0);
-  const [hud, setHud] = useState<{ score: number; primaryStat: string; hearts?: number }>({
+  const [hud, setHud] = useState<ArcadeHudState>({
     score: 0,
     primaryStat: '',
+    brainCue: null,
   });
   const [lastResult, setLastResult] = useState<{
     score: number;
     headline: string;
+    bonusSummary?: string;
     isNewBest: boolean;
   } | null>(null);
 
   const selectedGame = ARCADE_GAMES.find((g) => g.id === selectedGameId) ?? null;
+  const visibleGames =
+    lobbyFilter === 'ALL'
+      ? ARCADE_GAMES
+      : ARCADE_GAMES.filter((g) => g.category === lobbyFilter);
 
   const handleStartGame = (gameId: ArcadeGameId) => {
     if (!onSpendToken()) return;
     setSelectedGameId(gameId);
     setLastResult(null);
+    setHud({ score: 0, primaryStat: '', brainCue: null });
     setRunNonce((n) => n + 1);
     setPhase('PLAYING');
   };
 
-  const handleRoundOver = (gameId: ArcadeGameId, finalScore: number, headline: string) => {
+  const handleRoundOver = (
+    gameId: ArcadeGameId,
+    finalScore: number,
+    headline: string,
+    bonusSummary?: string,
+  ) => {
     const isNewBest = onRecordScore(gameId, finalScore);
-    setLastResult({ score: finalScore, headline, isNewBest });
+    setLastResult({ score: finalScore, headline, bonusSummary, isNewBest });
     setPhase('ROUND_SUMMARY');
   };
 
@@ -1299,7 +1430,7 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
     const bestForGame = arcadeState.bestScores[selectedGame.id] ?? 0;
 
     return (
-      <div className="mx-auto max-w-[920px] px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      <div className="mx-auto max-w-[920px] px-4 sm:px-6 py-6 sm:py-8 space-y-5">
         {/* Unobtrusive Top HUD Bar */}
         <div className="sketch-card rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -1318,7 +1449,10 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
               <h1 className="font-display text-lg font-bold text-slate-900 leading-tight">
                 {selectedGame.title}
               </h1>
-              <p className="text-xs text-slate-500">{selectedGame.controlLabel}</p>
+              <p className="text-xs text-slate-500">
+                {selectedGame.controlLabel}
+                {selectedGame.brainNote ? ` · ${selectedGame.brainNote}` : ''}
+              </p>
             </div>
           </div>
 
@@ -1371,13 +1505,28 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
 
         {/* Stage Content */}
         {phase === 'PLAYING' && (
-          <div className="sketch-card rounded-2xl p-4 sm:p-5 bg-white">
-            {selectedGame.id === 'pencilVault' && (
-              <PencilVaultCanvas
+          <div className="sketch-card rounded-2xl p-4 sm:p-5 bg-white space-y-3.5">
+            {/* Dedicated Live 11+ Brain Cue Strip above canvas (never blocks moving sprites) */}
+            {hud.brainCue && (
+              <div
+                aria-live="polite"
+                className="rounded-xl border-2 border-[#1E293B] bg-[#FEF9C3] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="font-mono text-xs font-bold text-[#0284C7] shrink-0">
+                  {hud.brainCue.tag}
+                </span>
+                <span className="font-display text-sm sm:text-base font-bold text-slate-900 flex-1 text-center sm:text-left">
+                  {hud.brainCue.prompt}
+                </span>
+              </div>
+            )}
+
+            {selectedGame.id === 'bubblePop' && (
+              <BubblePopCanvas
                 key={runNonce}
                 muted={arcadeState.soundMuted}
                 onHudUpdate={setHud}
-                onGameOver={(s, h) => handleRoundOver('pencilVault', s, h)}
+                onGameOver={(s, h, b) => handleRoundOver('bubblePop', s, h, b)}
               />
             )}
             {selectedGame.id === 'fishFlop' && (
@@ -1385,7 +1534,7 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
                 key={runNonce}
                 muted={arcadeState.soundMuted}
                 onHudUpdate={setHud}
-                onGameOver={(s, h) => handleRoundOver('fishFlop', s, h)}
+                onGameOver={(s, h, b) => handleRoundOver('fishFlop', s, h, b)}
               />
             )}
             {selectedGame.id === 'paperPlane' && (
@@ -1393,7 +1542,31 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
                 key={runNonce}
                 muted={arcadeState.soundMuted}
                 onHudUpdate={setHud}
-                onGameOver={(s, h) => handleRoundOver('paperPlane', s, h)}
+                onGameOver={(s, h, b) => handleRoundOver('paperPlane', s, h, b)}
+              />
+            )}
+            {selectedGame.id === 'eraserBounce' && (
+              <EraserBounceCanvas
+                key={runNonce}
+                muted={arcadeState.soundMuted}
+                onHudUpdate={setHud}
+                onGameOver={(s, h, b) => handleRoundOver('eraserBounce', s, h, b)}
+              />
+            )}
+            {selectedGame.id === 'crabSplat' && (
+              <CrabSplatCanvas
+                key={runNonce}
+                muted={arcadeState.soundMuted}
+                onHudUpdate={setHud}
+                onGameOver={(s, h, b) => handleRoundOver('crabSplat', s, h, b)}
+              />
+            )}
+            {selectedGame.id === 'flappyFish' && (
+              <FlappyFishCanvas
+                key={runNonce}
+                muted={arcadeState.soundMuted}
+                onHudUpdate={setHud}
+                onGameOver={(s, h, b) => handleRoundOver('flappyFish', s, h, b)}
               />
             )}
           </div>
@@ -1451,6 +1624,9 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
                 Score: {lastResult.score}
                 {lastResult.isNewBest && ' · New Personal Best!'}
               </p>
+              {lastResult.bonusSummary && (
+                <p className="text-sm font-medium text-emerald-800">{lastResult.bonusSummary}</p>
+              )}
               <p className="text-xs text-slate-600 font-mono tabular-nums">
                 Tokens left: {arcadeState.tokens}
               </p>
@@ -1487,9 +1663,9 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
     );
   }
 
-  // Arcade Game Lobby
+  // Arcade Game Lobby (6 Games + Category Filter)
   return (
-    <div className="mx-auto max-w-[1120px] px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+    <div className="mx-auto max-w-[1120px] px-4 sm:px-6 py-6 sm:py-8 space-y-7">
       {/* Header Card with Stick-Figure Buddy & Token Wallet */}
       <section className="sketch-card rounded-2xl bg-[#FEF9C3] p-6 sm:p-8 flex flex-wrap items-center justify-between gap-6">
         <div className="flex items-center gap-5">
@@ -1499,9 +1675,9 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
               Goofy Arcade
             </h1>
             <p className="text-sm text-slate-700 max-w-xl">
-              Quick 1-minute silly doodle games! Finish any 11+ practice set to earn a{' '}
-              <strong className="font-semibold text-slate-900">Game Token</strong>, plus a bonus
-              token when you hit today’s goal.
+              6 quick silly doodle games — including 3 Brain-Boost challenges! Finish any 11+
+              practice set to earn a <strong className="font-semibold text-slate-900">Game Token</strong>,
+              plus a bonus token when you hit today’s goal.
             </p>
           </div>
         </div>
@@ -1554,9 +1730,38 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
         </div>
       )}
 
-      {/* 3 Goofyfish-Style Game Cards */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {ARCADE_GAMES.map((game) => {
+      {/* Clean Segmented Filter Row */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-white border-2 border-[#1E293B]">
+          {(
+            [
+              ['ALL', 'All Games (6)'],
+              ['BRAIN_BOOST', '11+ Brain-Boost (3)'],
+              ['CLASSIC', 'Classic Goofy (3)'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setLobbyFilter(key)}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                lobbyFilter === key
+                  ? 'bg-[#FEF9C3] text-slate-900 border border-[#1E293B]'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="text-xs text-slate-500 font-mono tabular-nums">
+          Total games played: {arcadeState.totalRunsPlayed}
+        </div>
+      </div>
+
+      {/* 6 Goofyfish-Style Game Cards (3x2 Grid on Desktop) */}
+      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {visibleGames.map((game) => {
           const best = arcadeState.bestScores[game.id] ?? 0;
           return (
             <div
@@ -1566,15 +1771,22 @@ export const GoofyArcade: React.FC<GoofyArcadeProps> = ({
               <div>
                 <ArcadeGameDoodle gameId={game.id} />
                 <div className="p-6 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-semibold text-slate-700">{game.controlLabel}</span>
-                    <span className="font-mono tabular-nums">{game.durationLabel}</span>
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span className="font-semibold text-slate-700 truncate">
+                      {game.brainNote ? game.brainNote : game.controlLabel}
+                    </span>
+                    <span className="font-mono tabular-nums shrink-0">{game.durationLabel}</span>
                   </div>
                   <h2 className="font-display text-xl font-bold text-slate-900">{game.title}</h2>
                   <p className="text-xs text-slate-600 leading-relaxed">{game.tagline}</p>
-                  <div className="pt-1 flex items-center gap-1.5 text-xs font-mono tabular-nums text-amber-800 font-semibold">
-                    <Trophy className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Best score: {best}</span>
+                  <div className="pt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-amber-800 font-semibold">
+                      <Trophy className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>Best: {best}</span>
+                    </span>
+                    {game.brainNote && (
+                      <span className="truncate">{game.controlLabel}</span>
+                    )}
                   </div>
                 </div>
               </div>

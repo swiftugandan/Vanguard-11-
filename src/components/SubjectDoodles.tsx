@@ -341,35 +341,61 @@ export const SubjectDoodleArtwork: React.FC<{ domain: DomainCode }> = ({ domain 
   );
 };
 
-export type ArcadeGameId = 'pencilVault' | 'fishFlop' | 'paperPlane';
+export type ArcadeGameId =
+  | 'bubblePop'
+  | 'fishFlop'
+  | 'paperPlane'
+  | 'eraserBounce'
+  | 'crabSplat'
+  | 'flappyFish';
 
 /**
- * Hand-drawn thumbnails for the 3 Goofy Arcade reward mini-games.
+ * Hand-drawn thumbnails for the 6 Goofy Arcade reward mini-games.
  */
 export const ArcadeGameDoodle: React.FC<{ gameId: ArcadeGameId }> = ({ gameId }) => {
-  if (gameId === 'pencilVault') {
+  if (gameId === 'bubblePop') {
     return (
       <div className="h-36 w-full bg-[#FEF9C3] border-b-2 border-[#1E293B] flex items-center justify-center overflow-hidden">
         <svg viewBox="0 0 220 132" className="w-full h-full max-w-[220px] transition-transform duration-150 group-hover-doodle-tilt" fill="none" aria-hidden="true">
-          <path d="M18 112 L202 112" stroke="#1E293B" strokeWidth="2.6" strokeLinecap="round" />
-          {/* Vaulting stick figure over fish bowl */}
-          <g stroke="#1E293B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="88" cy="36" r="9.5" fill="#FFFFFF" />
-            <circle cx="91" cy="35" r="1.4" fill="#1E293B" stroke="none" />
-            <path d="M85 45 L72 60" />
-            <path d="M72 60 L54 56" />
-            <path d="M72 60 L58 72" />
-            <path d="M80 51 L104 54" />
+          {/* Popped sparkle burst on top right */}
+          <g stroke="#0284C7" strokeWidth="2.4" strokeLinecap="round">
+            <path d="M162 24 L162 14 M174 30 L182 24 M176 44 L186 46 M150 28 L142 22" />
+            <text x="150" y="45" fill="#EA580C" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="700" fontSize="13">
+              POP!
+            </text>
           </g>
-          {/* Bending yellow pencil pole */}
-          <path d="M104 54 Q118 82 112 112" stroke="#F59E0B" strokeWidth="5" strokeLinecap="round" />
-          <path d="M104 54 Q118 82 112 112" stroke="#1E293B" strokeWidth="1.5" strokeLinecap="round" />
-          {/* Obstacle: Goofy Fish Bowl */}
+
+          {/* Big floating sky bubble with tiny goofy fish inside */}
           <g stroke="#1E293B" strokeWidth="2.4">
-            <circle cx="152" cy="96" r="16" fill="#BAE6FD" />
-            <path d="M144 96 Q152 90 160 96 Q152 102 144 96 Z" fill="#FB923C" />
+            <circle cx="62" cy="48" r="24" fill="#E0F2FE" />
+            <path d="M47 37 Q53 31 61 32" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" />
+            <path d="M54 50 C58 43, 68 43, 73 49 C68 55, 58 55, 54 50 Z" fill="#FB923C" strokeWidth="1.8" />
+            <path d="M54 50 L48 46 L50 50 L48 54 Z" fill="#FACC15" strokeWidth="1.8" />
+            <circle cx="67" cy="48" r="1.4" fill="#1E293B" stroke="none" />
           </g>
-          <path d="M62 24 Q94 10 128 24" stroke="#0284C7" strokeWidth="2" strokeDasharray="4 4" strokeLinecap="round" />
+
+          {/* Medium rainbow star bubble */}
+          <g stroke="#1E293B" strokeWidth="2.4">
+            <circle cx="116" cy="36" r="18" fill="#FDE68A" />
+            <path d="M106 27 Q110 23 116 24" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" />
+            <polygon points="116,28 118.5,33.5 124,34 119.8,37.8 121,43.5 116,40.4 111,43.5 112.2,37.8 108,34 113.5,33.5" fill="#FFFFFF" strokeWidth="1.7" strokeLinejoin="round" />
+          </g>
+
+          {/* Small lower bubble */}
+          <circle cx="174" cy="86" r="14" fill="#BBF7D0" stroke="#1E293B" strokeWidth="2.2" />
+          <path d="M167 79 Q170 76 175 77" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" />
+
+          {/* Happy stick figure reaching up to pop a bubble */}
+          <g stroke="#1E293B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="112" cy="76" r="9.5" fill="#FFFFFF" />
+            <circle cx="115" cy="75" r="1.4" fill="#1E293B" stroke="none" />
+            <path d="M109 80 Q113 83 116 79" strokeWidth="2" />
+            <path d="M112 86 L112 106" />
+            <path d="M112 93 L144 62" />
+            <path d="M112 94 L92 100" />
+            <path d="M112 106 L101 122" />
+            <path d="M112 106 L124 122" />
+          </g>
         </svg>
       </div>
     );
@@ -410,28 +436,156 @@ export const ArcadeGameDoodle: React.FC<{ gameId: ArcadeGameId }> = ({ gameId })
     );
   }
 
-  // paperPlane
+  if (gameId === 'paperPlane') {
+    return (
+      <div className="h-36 w-full bg-[#DCFCE7] border-b-2 border-[#1E293B] flex items-center justify-center overflow-hidden">
+        <svg viewBox="0 0 220 132" className="w-full h-full max-w-[220px] transition-transform duration-150 group-hover-doodle-tilt" fill="none" aria-hidden="true">
+          {/* Flight trail */}
+          <path d="M40 94 Q102 36 174 44" stroke="#0284C7" strokeWidth="2.4" strokeDasharray="5 5" strokeLinecap="round" />
+          {/* Floating Star Ring */}
+          <ellipse cx="122" cy="54" rx="10" ry="20" stroke="#F59E0B" strokeWidth="3.2" />
+          {/* Paper Plane */}
+          <g stroke="#1E293B" strokeWidth="2.5" strokeLinejoin="round">
+            <polygon points="154,40 196,46 160,60 165,49" fill="#FFFFFF" />
+            <polygon points="165,49 196,46 168,57" fill="#BAE6FD" />
+          </g>
+          {/* Stick figure throwing */}
+          <g stroke="#1E293B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="44" cy="64" r="9.5" fill="#FFFFFF" />
+            <circle cx="47" cy="63" r="1.4" fill="#1E293B" stroke="none" />
+            <path d="M44 74 L42 96" />
+            <path d="M43 82 L64 74" />
+            <path d="M43 82 L28 88" />
+            <path d="M42 96 L32 114" />
+            <path d="M42 96 L52 114" />
+          </g>
+        </svg>
+      </div>
+    );
+  }
+
+  if (gameId === 'eraserBounce') {
+    return (
+      <div className="h-36 w-full bg-[#EDE9FE] border-b-2 border-[#1E293B] flex items-center justify-center overflow-hidden">
+        <svg viewBox="0 0 220 132" className="w-full h-full max-w-[220px] transition-transform duration-150 group-hover-doodle-tilt" fill="none" aria-hidden="true">
+          {/* Bouncing arc trails */}
+          <path d="M58 96 Q84 44 114 48" stroke="#0284C7" strokeWidth="2.2" strokeDasharray="4 4" strokeLinecap="round" />
+          {/* Bottom pink/blue eraser platform */}
+          <g stroke="#1E293B" strokeWidth="2.4" strokeLinejoin="round">
+            <rect x="30" y="98" width="38" height="14" rx="4" fill="#FDA4AF" />
+            <rect x="64" y="98" width="22" height="14" rx="4" fill="#93C5FD" />
+          </g>
+          {/* Golden Maths Boost Ledge */}
+          <g stroke="#1E293B" strokeWidth="2.4" strokeLinejoin="round">
+            <rect x="130" y="76" width="60" height="20" rx="5" fill="#FDE047" />
+            <text x="160" y="90" textAnchor="middle" fill="#1E293B" fontFamily="IBM Plex Mono, monospace" fontWeight="700" fontSize="12">
+              56 ★
+            </text>
+          </g>
+          {/* Spring coil on lower right */}
+          <path d="M148 114 L154 108 L160 114 L166 108 L172 114" stroke="#1E293B" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Happy leaping stick figure */}
+          <g stroke="#1E293B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="110" cy="30" r="9.5" fill="#FFFFFF" />
+            <circle cx="107" cy="29" r="1.4" fill="#1E293B" stroke="none" />
+            <circle cx="113" cy="29" r="1.4" fill="#1E293B" stroke="none" />
+            <path d="M107 34 Q110 37 113 34" strokeWidth="2" />
+            <path d="M110 40 L110 60" />
+            <path d="M110 46 L94 34" />
+            <path d="M110 46 L126 34" />
+            <path d="M110 60 L98 74" />
+            <path d="M110 60 L122 72" />
+          </g>
+          {/* Doodle sparkles */}
+          <path d="M174 34 L182 34 M178 30 L178 38" stroke="#D97706" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M38 42 L46 42 M42 38 L42 46" stroke="#0284C7" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (gameId === 'crabSplat') {
+    return (
+      <div className="h-36 w-full bg-[#FFE4E6] border-b-2 border-[#1E293B] flex items-center justify-center overflow-hidden">
+        <svg viewBox="0 0 220 132" className="w-full h-full max-w-[220px] transition-transform duration-150 group-hover-doodle-tilt" fill="none" aria-hidden="true">
+          {/* Watercolour ink splat burst on left */}
+          <g stroke="#1E293B" strokeWidth="2.2" strokeLinejoin="round">
+            <path d="M52 50 C44 38, 60 32, 66 42 C76 34, 86 46, 74 54 C84 64, 70 76, 62 64 C52 74, 38 62, 52 50 Z" fill="#38BDF8" />
+            <circle cx="38" cy="40" r="3.5" fill="#0284C7" />
+            <circle cx="84" cy="36" r="3" fill="#FACC15" />
+          </g>
+          {/* Sketched Inkpot Burrow */}
+          <ellipse cx="142" cy="108" rx="46" ry="11" fill="#1E293B" />
+          <ellipse cx="142" cy="106" rx="38" ry="7" fill="#334155" />
+          {/* Goofy Doodle Crab popping out with a word sign */}
+          <g stroke="#1E293B" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+            {/* Claws */}
+            <path d="M114 82 Q100 72 104 60" />
+            <path d="M98 58 Q104 52 110 58 Q104 65 98 58 Z" fill="#FB7185" />
+            <path d="M170 82 Q184 72 180 60" />
+            <path d="M174 58 Q180 52 186 58 Q180 65 174 58 Z" fill="#FB7185" />
+            {/* Body */}
+            <ellipse cx="142" cy="86" rx="28" ry="19" fill="#FB7185" />
+            {/* Goofy stalk eyes */}
+            <path d="M132 69 L128 56" />
+            <path d="M152 69 L156 56" />
+            <circle cx="128" cy="54" r="6" fill="#FFFFFF" />
+            <circle cx="156" cy="54" r="6" fill="#FFFFFF" />
+            <circle cx="129" cy="54" r="2.2" fill="#1E293B" stroke="none" />
+            <circle cx="157" cy="54" r="2.2" fill="#1E293B" stroke="none" />
+            {/* Cheeky smile */}
+            <path d="M133 88 Q142 95 151 88" strokeWidth="2.2" />
+            {/* Mini word tag held on shell */}
+            <rect x="118" y="20" width="52" height="20" rx="5" fill="#FEF08A" strokeWidth="2.2" />
+            <text x="144" y="34" textAnchor="middle" fill="#1E293B" fontFamily="IBM Plex Mono, monospace" fontWeight="700" fontSize="10.5">
+              BOLD!
+            </text>
+          </g>
+        </svg>
+      </div>
+    );
+  }
+
+  // flappyFish
   return (
-    <div className="h-36 w-full bg-[#DCFCE7] border-b-2 border-[#1E293B] flex items-center justify-center overflow-hidden">
+    <div className="h-36 w-full bg-[#CCFBF1] border-b-2 border-[#1E293B] flex items-center justify-center overflow-hidden">
       <svg viewBox="0 0 220 132" className="w-full h-full max-w-[220px] transition-transform duration-150 group-hover-doodle-tilt" fill="none" aria-hidden="true">
-        {/* Flight trail */}
-        <path d="M40 94 Q102 36 174 44" stroke="#0284C7" strokeWidth="2.4" strokeDasharray="5 5" strokeLinecap="round" />
-        {/* Floating Star Ring */}
-        <ellipse cx="122" cy="54" rx="10" ry="20" stroke="#F59E0B" strokeWidth="3.2" />
-        {/* Paper Plane */}
-        <g stroke="#1E293B" strokeWidth="2.5" strokeLinejoin="round">
-          <polygon points="154,40 196,46 160,60 165,49" fill="#FFFFFF" />
-          <polygon points="165,49 196,46 168,57" fill="#BAE6FD" />
+        {/* Giant Vertical Pencils */}
+        <g stroke="#1E293B" strokeWidth="2.4" strokeLinejoin="round">
+          {/* Top pencil pointing down */}
+          <rect x="142" y="-4" width="24" height="36" fill="#FACC15" />
+          <polygon points="142,32 154,48 166,32" fill="#FDE68A" />
+          <polygon points="150,42 154,48 158,42" fill="#1E293B" />
+          {/* Bottom pencil pointing up */}
+          <rect x="142" y="102" width="24" height="34" fill="#FACC15" />
+          <polygon points="142,102 154,86 166,102" fill="#FDE68A" />
+          <polygon points="150,92 154,86 158,92" fill="#1E293B" />
         </g>
-        {/* Stick figure throwing */}
-        <g stroke="#1E293B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="44" cy="64" r="9.5" fill="#FFFFFF" />
-          <circle cx="47" cy="63" r="1.4" fill="#1E293B" stroke="none" />
-          <path d="M44 74 L42 96" />
-          <path d="M43 82 L64 74" />
-          <path d="M43 82 L28 88" />
-          <path d="M42 96 L32 114" />
-          <path d="M42 96 L52 114" />
+
+        {/* Answer Gate Bubble between pencils */}
+        <g stroke="#1E293B" strokeWidth="2.2">
+          <rect x="136" y="54" width="36" height="24" rx="12" fill="#FFFFFF" />
+          <text x="154" y="70" textAnchor="middle" fill="#0284C7" fontFamily="IBM Plex Mono, monospace" fontWeight="700" fontSize="12">
+            48
+          </text>
+        </g>
+
+        {/* Bubble trail behind flapping fish */}
+        <circle cx="34" cy="70" r="4" fill="#FFFFFF" stroke="#0284C7" strokeWidth="1.8" />
+        <circle cx="48" cy="60" r="3" fill="#FFFFFF" stroke="#0284C7" strokeWidth="1.8" />
+        <circle cx="44" cy="80" r="2.5" fill="#FFFFFF" stroke="#0284C7" strokeWidth="1.8" />
+
+        {/* Grinning Flappy Goofy Fish */}
+        <g stroke="#1E293B" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M68 68 L52 56 L57 68 L52 80 Z" fill="#FB923C" />
+          <ellipse cx="86" cy="68" rx="22" ry="15" fill="#38BDF8" />
+          {/* Little flapping wing-fin */}
+          <path d="M78 65 Q86 50 96 63" fill="#FDE047" />
+          {/* Big goofy eye */}
+          <circle cx="96" cy="64" r="5.5" fill="#FFFFFF" />
+          <circle cx="97.5" cy="64" r="2.2" fill="#1E293B" stroke="none" />
+          {/* Grin */}
+          <path d="M88 74 Q96 79 104 73" strokeWidth="2.2" />
         </g>
       </svg>
     </div>
