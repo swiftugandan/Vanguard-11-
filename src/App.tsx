@@ -1,0 +1,761 @@
+import { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { ArrowLeft, RefreshCw, ShieldCheck } from 'lucide-react';
+import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
+import {
+  clearCachedSession,
+  flushOfflineAttempts,
+  readCachedSession,
+  type CachedSession,
+} from './lib/offlineCache.ts';
+import {
+  awardDailyGoalBonusToken,
+  awardSessionToken,
+  loadArcadeState,
+  recordArcadeScore,
+  spendArcadeToken,
+  updateArcadePreferences,
+  type ArcadeState,
+} from './lib/arcadeStore.ts';
+import {
+  WorkspaceShell,
+  type ParentTab,
+  type WorkspaceView,
+} from './components/WorkspaceShell.tsx';
+import { ExpeditionHub } from './components/ExpeditionHub.tsx';
+import { DecoderCodex } from './components/DecoderCodex.tsx';
+import { GlitchForge } from './components/GlitchForge.tsx';
+import { FocusArena } from './components/FocusArena.tsx';
+import { GoofyArcade } from './components/GoofyArcade.tsx';
+import { TutorLessonView } from './components/TutorLessonView.tsx';
+import { WarwickshirePaperSimulator } from './components/WarwickshirePaperSimulator.tsx';
+import { GoofyFishIcon } from './components/DoodleBuddy.tsx';
+import { HeroGoofyfishScene, type ArcadeGameId } from './components/SubjectDoodles.tsx';
+import { ParentPinModal } from './components/ParentPinModal.tsx';
+import { ParentCopilotDashboard } from './components/ParentCopilotDashboard.tsx';
+import type { CodexNodeMeta } from './data/codexCatalog.ts';
+import type { TutorLessonGuide } from './data/tutorLessons.ts';
+import type {
+  CandidateProfileDTO,
+  DomainCode,
+  GlitchShardDTO,
+  QuestionDTO,
+  SkillMasteryDTO,
+  SourceMode,
+  WarwickshirePaperDTO,
+} from './types/vanguard.ts';
+
+interface HubPayload {
+  profile: CandidateProfileDTO;
+  skillMastery: SkillMasteryDTO[];
+  glitchShards: GlitchShardDTO[];
+}
+
+interface ActiveArenaSession {
+  sessionId: string;
+  mode: SourceMode;
+  questions: QuestionDTO[];
+  initialSnapshot?: CachedSession | null;
+}
+
+interface ActiveTutorLesson {
+  skill: CodexNodeMeta;
+  guide: TutorLessonGuide;
+  exampleQuestion: QuestionDTO | null;
+  returnTo: WorkspaceView;
+}
+
+const PARENT_TAB_TITLES: Record<ParentTab, string> = {
+  OVERVIEW: 'Summary',
+  HEATMAP: 'Topic Progress',
+  PAPER_BRIDGE: 'Print & Scan',
+  MILESTONES: '2027 Dates',
+};
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [view, setView] = useState<WorkspaceView>('HUB');
+  const [parentTab, setParentTab] = useState<ParentTab>('OVERVIEW');
+  const [parentRefreshKey, setParentRefreshKey] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  const [hubData, setHubData] = useState<HubPayload | null>(null);
+  const [loadingHub, setLoadingHub] = useState(false);
+  const [hubError, setHubError] = useState<string | null>(null);
+  const [launchingQuest, setLaunchingQuest] = useState(false);
+
+  const [arenaSession, setArenaSession] = useState<ActiveArenaSession | null>(null);
+  const [activeLesson, setActiveLesson] = useState<ActiveTutorLesson | null>(null);
+  const [activePaper, setActivePaper] = useState<WarwickshirePaperDTO | null>(null);
+  const [resumableSession, setResumableSession] = useState<CachedSession | null>(null);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [parentToken, setParentToken] = useState<string | null>(null);
+  const [arcadeState, setArcadeState] = useState<ArcadeState>(() => loadArcadeState('default'));
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        setArcadeState(loadArcadeState(nextUser.uid));
+      } else {
+        setHubData(null);
+        setParentToken(null);
+        setArenaSession(null);
+        setActiveLesson(null);
+        setActivePaper(null);
+        setResumableSession(null);
+        setView('HUB');
+        setSidebarCollapsed(false);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const loadHub = async () => {
+    setLoadingHub(true);
+    setHubError(null);
+    try {
+      await flushOfflineAttempts(async (payload) => {
+        try {
+          const r = await authFetch('/api/attempts', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          return r.ok;
+        } catch {
+          return false;
+        }
+      });
+
+      const res = await authFetch('/api/hub');
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Could not load your home page.');
+      }
+      const nextHub = json as HubPayload;
+      setHubData(nextHub);
+
+      // Award a daily goal bonus token once per day when today's goal is reached
+      if (user && nextHub.profile.dailyActiveSeconds >= nextHub.profile.dailyCapSeconds) {
+        setArcadeState((prev) => awardDailyGoalBonusToken(user.uid, prev).next);
+      }
+
+      const cached = await readCachedSession();
+      const maxAgeMs = 48 * 60 * 60 * 1000;
+      if (cached && cached.questions.length > 0 && Date.now() - cached.savedAt < maxAgeMs) {
+        setResumableSession(cached);
+      } else {
+        setResumableSession(null);
+      }
+    } catch (err: unknown) {
+      setHubError(
+        err instanceof Error ? err.message : 'Unable to connect right now. Please try again.',
+      );
+    } finally {
+      setLoadingHub(false);
+    }
+  };
+
+  useEffect(() => {
+    if (user) {
+      loadHub();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err: unknown) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Sign-in was cancelled. Please try again.',
+      );
+    }
+  };
+
+  const navigateView = (next: WorkspaceView) => {
+    setView(next);
+    // Auto-slim sidebar into icon rail during Practice or 4-Section Exam Paper for maximum reading space
+    setSidebarCollapsed(next === 'ARENA' || next === 'PAPER');
+  };
+
+  const launchQuest = async (params: {
+    mode: SourceMode;
+    count: number;
+    domainFilter?: DomainCode | null;
+    archetypeFilter?: string | null;
+    specificQuestionIds?: string[];
+    excludeQuestionIds?: string[];
+  }) => {
+    setLaunchingQuest(true);
+    setHubError(null);
+    try {
+      const res = await authFetch('/api/quests/generate', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not start practice right now.');
+      }
+      if (!data.questions || data.questions.length === 0) {
+        throw new Error('No questions found for this topic yet.');
+      }
+      setResumableSession(null);
+      setArenaSession({
+        sessionId: data.sessionId,
+        mode: data.mode,
+        questions: data.questions,
+      });
+      navigateView('ARENA');
+    } catch (err: unknown) {
+      setHubError(err instanceof Error ? err.message : 'Could not open practice.');
+    } finally {
+      setLaunchingQuest(false);
+    }
+  };
+
+  const handleStartOrResumePractice = () => {
+    if (arenaSession) {
+      navigateView('ARENA');
+      return;
+    }
+    if (resumableSession) {
+      setArenaSession({
+        sessionId: resumableSession.sessionId,
+        mode: resumableSession.mode,
+        questions: resumableSession.questions,
+        initialSnapshot: resumableSession,
+      });
+      setResumableSession(null);
+      navigateView('ARENA');
+      return;
+    }
+    const dailyCount = hubData?.profile.activeSeason === 4 ? 5 : 8;
+    launchQuest({ mode: 'DIGITAL_DAILY', count: dailyCount });
+  };
+
+  const handleOpenParent = () => {
+    if (parentToken) {
+      navigateView('PARENT');
+    } else {
+      setPinModalOpen(true);
+    }
+  };
+
+  const handleLockParent = () => {
+    setParentToken(null);
+    navigateView('HUB');
+    loadHub();
+  };
+
+  const openTutorLesson = async (skillCode: string, returnTo: WorkspaceView = 'HUB') => {
+    setLaunchingQuest(true);
+    setHubError(null);
+    try {
+      const res = await authFetch('/api/tutor/lesson', {
+        method: 'POST',
+        body: JSON.stringify({ skillCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not open this tutor lesson right now.');
+      }
+      setActiveLesson({
+        skill: data.skill,
+        guide: data.guide,
+        exampleQuestion: data.exampleQuestion ?? null,
+        returnTo,
+      });
+      navigateView('LESSON');
+    } catch (err: unknown) {
+      setHubError(err instanceof Error ? err.message : 'Could not open tutor lesson.');
+    } finally {
+      setLaunchingQuest(false);
+    }
+  };
+
+  const launchWarwickshirePaper = async () => {
+    setLaunchingQuest(true);
+    setHubError(null);
+    try {
+      const res = await authFetch('/api/paper/generate', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not start the Warwickshire mini-paper right now.');
+      }
+      setActivePaper(data as WarwickshirePaperDTO);
+      navigateView('PAPER');
+    } catch (err: unknown) {
+      setHubError(err instanceof Error ? err.message : 'Could not prepare the practice paper.');
+    } finally {
+      setLaunchingQuest(false);
+    }
+  };
+
+  const handleSessionCompleted = (completedSessionId: string): boolean => {
+    if (!user) return false;
+    const { next, awarded } = awardSessionToken(user.uid, arcadeState, completedSessionId, 1);
+    if (awarded) {
+      setArcadeState(next);
+    }
+    return awarded;
+  };
+
+  const handlePaperCompleted = (paperId: string): boolean => {
+    if (!user) return false;
+    const { next, awarded } = awardSessionToken(user.uid, arcadeState, `paper:${paperId}`, 2);
+    if (awarded) {
+      setArcadeState(next);
+    }
+    return awarded;
+  };
+
+  const handleSpendToken = (): boolean => {
+    if (!user) return false;
+    const { next, ok } = spendArcadeToken(user.uid, arcadeState);
+    if (ok) {
+      setArcadeState(next);
+    }
+    return ok;
+  };
+
+  const handleRecordArcadeScore = (gameId: ArcadeGameId, score: number): boolean => {
+    if (!user) return false;
+    const { next, isNewBest } = recordArcadeScore(user.uid, arcadeState, gameId, score);
+    if (isNewBest) {
+      setArcadeState(next);
+    }
+    return isNewBest;
+  };
+
+  const handleToggleArcadeMute = () => {
+    if (!user) return;
+    setArcadeState((prev) =>
+      updateArcadePreferences(user.uid, prev, { soundMuted: !prev.soundMuted }),
+    );
+  };
+
+  const handleToggleArcadeEnabled = (enabled: boolean) => {
+    if (!user) return;
+    setArcadeState((prev) => updateArcadePreferences(user.uid, prev, { arcadeEnabled: enabled }));
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen student-sketchbook-bg text-slate-700 flex items-center justify-center">
+        <div className="sketch-card rounded-2xl px-6 py-4 text-sm font-semibold">
+          Opening Vanguard 11+...
+        </div>
+      </div>
+    );
+  }
+
+  // Playful Goofyfish-Inspired Sign-In Welcome Screen
+  if (!user) {
+    return (
+      <div className="min-h-screen student-sketchbook-bg text-slate-900 flex flex-col">
+        <header className="border-b-2 border-[#1E293B] bg-[#FFFDF7] px-6 py-4">
+          <div className="mx-auto max-w-[1120px] flex items-center justify-between gap-8">
+            <span className="inline-flex items-center gap-2 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+              <GoofyFishIcon size={24} />
+              <span>Vanguard 11+</span>
+            </span>
+            <span className="hidden sm:inline text-xs font-medium text-slate-600 whitespace-nowrap">
+              Warwickshire 11+ Practice
+            </span>
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              className="sketch-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Sign In
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 mx-auto max-w-[1120px] w-full px-6 py-12 flex items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch w-full">
+            <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
+              <div className="text-xs font-semibold text-slate-600 flex items-center gap-2">
+                <span>Warwickshire 11+</span>
+                <span aria-hidden="true">·</span>
+                <span>Year 5 Practice</span>
+                <span aria-hidden="true">·</span>
+                <span>2027 Sitting</span>
+              </div>
+
+              <h1 className="font-display text-4xl lg:text-5xl font-bold tracking-tight text-slate-900 leading-[1.12]">
+                Fun, focused 11+ practice with silly doodle rewards.
+              </h1>
+
+              <p className="text-base text-slate-700 leading-relaxed max-w-md">
+                Short daily sessions across English, Maths, Verbal Puzzles, and Shapes—with a live Warwickshire answer sheet, goofy mini-game tokens, and a clean private Parent View.
+              </p>
+
+              {authError && (
+                <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 text-xs text-red-700">
+                  {authError}
+                </div>
+              )}
+
+              <div className="space-y-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  className="sketch-btn-primary inline-flex items-center gap-2.5 rounded-xl px-6 py-3.5 text-sm font-semibold cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Sign in with Google</span>
+                </button>
+                <p className="text-xs text-slate-600">
+                  Saves your progress automatically across iPad and laptop.
+                </p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 sketch-card rounded-2xl overflow-hidden min-h-[320px]">
+              <HeroGoofyfishScene />
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const readyFixCount = hubData?.glitchShards.filter((s) => s.isUnlocked).length ?? 0;
+
+  const breadcrumb =
+    view === 'HUB'
+      ? 'Home'
+      : view === 'CODEX'
+        ? 'Skill Guide'
+        : view === 'LESSON'
+          ? `Tutor Lesson / ${activeLesson?.skill.name ?? 'Skill'}`
+          : view === 'PAPER'
+            ? 'Warwickshire GL 4-Section Mini-Paper'
+            : view === 'FORGE'
+              ? 'Fix-It List'
+              : view === 'ARCADE'
+                ? 'Goofy Arcade'
+                : view === 'ARENA'
+                  ? arenaSession?.mode === 'AIRLOCK_RAID'
+                    ? 'Practice / Timed Exam'
+                    : arenaSession?.mode === 'GLITCH_FORGE'
+                      ? 'Practice / Fix-It Retry'
+                      : 'Practice / Daily Set'
+                  : `Parent / ${PARENT_TAB_TITLES[parentTab]}`;
+
+  const topBarRight =
+    view === 'PARENT' ? (
+      <button
+        type="button"
+        onClick={() => setParentRefreshKey((k) => k + 1)}
+        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+      >
+        <RefreshCw className="w-3.5 h-3.5" />
+        <span>Refresh</span>
+      </button>
+    ) : view === 'ARENA' ? (
+      <button
+        type="button"
+        onClick={async () => {
+          await clearCachedSession();
+          setArenaSession(null);
+          navigateView('HUB');
+          loadHub();
+        }}
+        className="sketch-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        <span>End Session</span>
+      </button>
+    ) : view === 'PAPER' ? (
+      <button
+        type="button"
+        onClick={() => {
+          setActivePaper(null);
+          navigateView('HUB');
+          loadHub();
+        }}
+        className="sketch-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        <span>Leave Paper</span>
+      </button>
+    ) : hubData ? (
+      <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-slate-700 whitespace-nowrap">
+        <span>{hubData.profile.streakDays}-day streak</span>
+        {arcadeState.arcadeEnabled && (
+          <>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <button
+              type="button"
+              onClick={() => navigateView('ARCADE')}
+              className="inline-flex items-center gap-1.5 font-semibold text-amber-900 hover:text-[#0284C7] cursor-pointer"
+              title="Open Goofy Arcade"
+            >
+              <GoofyFishIcon size={18} />
+              <span>
+                {arcadeState.tokens} token{arcadeState.tokens === 1 ? '' : 's'}
+              </span>
+            </button>
+          </>
+        )}
+      </div>
+    ) : null;
+
+  return (
+    <>
+      <WorkspaceShell
+        view={view}
+        parentTab={parentTab}
+        parentUnlocked={Boolean(parentToken)}
+        hasActivePractice={Boolean(arenaSession)}
+        profile={hubData?.profile ?? null}
+        readyFixCount={readyFixCount}
+        arcadeEnabled={arcadeState.arcadeEnabled}
+        arcadeTokens={arcadeState.tokens}
+        launchingQuest={launchingQuest}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+        onNavigateView={(next) => {
+          navigateView(next);
+          if (next === 'HUB') loadHub();
+        }}
+        onSelectParentTab={(tab) => {
+          setParentTab(tab);
+          navigateView('PARENT');
+        }}
+        onOpenParentGate={handleOpenParent}
+        onLockParent={handleLockParent}
+        onStartPractice={handleStartOrResumePractice}
+        onSignOut={() => logOut()}
+        breadcrumb={breadcrumb}
+        topBarRight={topBarRight}
+      >
+        {hubError && view !== 'PARENT' && (
+          <div className="mx-auto max-w-[1120px] px-6 pt-6">
+            <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 text-xs text-red-700 flex items-center justify-between gap-4">
+              <span>{hubError}</span>
+              <button
+                type="button"
+                onClick={loadHub}
+                className="font-semibold text-red-900 hover:underline cursor-pointer shrink-0"
+              >
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+
+        {view === 'ARENA' && arenaSession ? (
+          <FocusArena
+            key={arenaSession.sessionId}
+            sessionId={arenaSession.sessionId}
+            mode={arenaSession.mode}
+            activeSeason={hubData?.profile.activeSeason ?? 2}
+            questions={arenaSession.questions}
+            initialSnapshot={arenaSession.initialSnapshot}
+            arcadeEnabled={arcadeState.arcadeEnabled}
+            onSessionCompleted={handleSessionCompleted}
+            onOpenArcade={() => {
+              setArenaSession(null);
+              navigateView('ARCADE');
+              loadHub();
+            }}
+            onFinishSession={() => {
+              setArenaSession(null);
+              navigateView('HUB');
+              loadHub();
+            }}
+          />
+        ) : view === 'LESSON' && activeLesson ? (
+          <TutorLessonView
+            key={activeLesson.skill.code}
+            skill={activeLesson.skill}
+            guide={activeLesson.guide}
+            exampleQuestion={activeLesson.exampleQuestion}
+            mastery={hubData?.skillMastery.find((m) => m.skillCode === activeLesson.skill.code)}
+            busy={launchingQuest}
+            onStartSkillDrill={(skillCode) => {
+              const exId = activeLesson.exampleQuestion?.id;
+              setActiveLesson(null);
+              launchQuest({
+                mode: 'DIGITAL_DAILY',
+                count: 5,
+                archetypeFilter: skillCode,
+                excludeQuestionIds: exId ? [exId] : undefined,
+              });
+            }}
+            onBack={() => {
+              const target = activeLesson.returnTo;
+              setActiveLesson(null);
+              navigateView(target);
+            }}
+          />
+        ) : view === 'PAPER' && activePaper ? (
+          <WarwickshirePaperSimulator
+            key={activePaper.paperId}
+            paper={activePaper}
+            activeSeason={hubData?.profile.activeSeason ?? 2}
+            arcadeEnabled={arcadeState.arcadeEnabled}
+            onPaperCompleted={handlePaperCompleted}
+            onOpenTutorLesson={(skillCode) => {
+              setActivePaper(null);
+              loadHub();
+              openTutorLesson(skillCode, 'HUB');
+            }}
+            onOpenArcade={() => {
+              setActivePaper(null);
+              navigateView('ARCADE');
+              loadHub();
+            }}
+            onExit={() => {
+              setActivePaper(null);
+              navigateView('HUB');
+              loadHub();
+            }}
+          />
+        ) : view === 'ARCADE' && arcadeState.arcadeEnabled ? (
+          <GoofyArcade
+            arcadeState={arcadeState}
+            onSpendToken={handleSpendToken}
+            onRecordScore={handleRecordArcadeScore}
+            onToggleMute={handleToggleArcadeMute}
+            onBackToStudy={() => {
+              navigateView('HUB');
+              loadHub();
+            }}
+          />
+        ) : view === 'PARENT' && parentToken ? (
+          <ParentCopilotDashboard
+            parentToken={parentToken}
+            activeTab={parentTab}
+            onChangeTab={setParentTab}
+            refreshKey={parentRefreshKey}
+            arcadeEnabled={arcadeState.arcadeEnabled}
+            arcadeRunsPlayed={arcadeState.totalRunsPlayed}
+            onToggleArcadeEnabled={handleToggleArcadeEnabled}
+            onExitParent={() => {
+              navigateView('HUB');
+              loadHub();
+            }}
+            onConfigUpdated={loadHub}
+            onParentTokenUpdated={(nextToken) => setParentToken(nextToken)}
+            onParentSessionExpired={() => {
+              setParentToken(null);
+              setPinModalOpen(true);
+            }}
+            onDrillArchetype={(archetypeCode) =>
+              launchQuest({ mode: 'DIGITAL_DAILY', count: 4, archetypeFilter: archetypeCode })
+            }
+            onOpenTutorLesson={(archetypeCode) => openTutorLesson(archetypeCode, 'PARENT')}
+          />
+        ) : loadingHub && !hubData ? (
+          <div className="mx-auto max-w-[1120px] px-6 py-8 space-y-8">
+            <div className="h-64 rounded-2xl bg-white border-2 border-slate-300 animate-pulse" />
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  className="h-64 rounded-2xl bg-white border-2 border-slate-300 animate-pulse"
+                />
+              ))}
+            </div>
+          </div>
+        ) : hubData ? (
+          <>
+            {view === 'HUB' && (
+              <ExpeditionHub
+                profile={hubData.profile}
+                skillMastery={hubData.skillMastery}
+                glitchShards={hubData.glitchShards}
+                busy={launchingQuest}
+                resumableSession={resumableSession}
+                arcadeEnabled={arcadeState.arcadeEnabled}
+                arcadeTokens={arcadeState.tokens}
+                onResumeSession={() => {
+                  if (!resumableSession) return;
+                  setArenaSession({
+                    sessionId: resumableSession.sessionId,
+                    mode: resumableSession.mode,
+                    questions: resumableSession.questions,
+                    initialSnapshot: resumableSession,
+                  });
+                  setResumableSession(null);
+                  navigateView('ARENA');
+                }}
+                onDismissResumable={async () => {
+                  await clearCachedSession();
+                  setResumableSession(null);
+                }}
+                onStartDailyQuest={() =>
+                  launchQuest({
+                    mode: 'DIGITAL_DAILY',
+                    count: hubData.profile.activeSeason === 4 ? 5 : 8,
+                  })
+                }
+                onStartAirlockRaid={(count: 8 | 16) =>
+                  launchQuest({ mode: 'AIRLOCK_RAID', count })
+                }
+                onStartWarwickshirePaper={launchWarwickshirePaper}
+                onOpenTutorLesson={(skillCode) => openTutorLesson(skillCode, 'HUB')}
+                onStartGuildQuest={(domain) =>
+                  launchQuest({ mode: 'DIGITAL_DAILY', count: 6, domainFilter: domain })
+                }
+                onOpenCodex={() => navigateView('CODEX')}
+                onOpenForge={() => navigateView('FORGE')}
+                onOpenArcade={() => navigateView('ARCADE')}
+              />
+            )}
+
+            {view === 'CODEX' && (
+              <DecoderCodex
+                skillMastery={hubData.skillMastery}
+                onOpenTutorLesson={(skillCode) => openTutorLesson(skillCode, 'CODEX')}
+                onDrillArchetype={(archetypeCode) =>
+                  launchQuest({ mode: 'DIGITAL_DAILY', count: 4, archetypeFilter: archetypeCode })
+                }
+              />
+            )}
+
+            {view === 'FORGE' && (
+              <GlitchForge
+                shards={hubData.glitchShards}
+                busy={launchingQuest}
+                onLaunchForgeRun={(questionIds) =>
+                  launchQuest({
+                    mode: 'GLITCH_FORGE',
+                    count: questionIds?.length || 5,
+                    specificQuestionIds: questionIds,
+                  })
+                }
+              />
+            )}
+          </>
+        ) : null}
+      </WorkspaceShell>
+
+      {pinModalOpen && (
+        <ParentPinModal
+          onUnlocked={(token) => {
+            setParentToken(token);
+            setPinModalOpen(false);
+            setParentTab('OVERVIEW');
+            navigateView('PARENT');
+          }}
+          onClose={() => setPinModalOpen(false)}
+        />
+      )}
+    </>
+  );
+}
